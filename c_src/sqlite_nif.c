@@ -20,17 +20,17 @@ static ErlNifResourceType *stmt_t;
 typedef struct _db
 {
     sqlite3 *sqlite;
-} xqlite;
+} sqlite_nif;
 
 typedef struct _stmt
 {
     sqlite3_stmt *sqlite;
-} xqlite_stmt;
+} sqlite_nif_stmt;
 
 static void
 db_type_destructor(ErlNifEnv *env, void *arg)
 {
-    xqlite *db = (xqlite *)arg;
+    sqlite_nif *db = (sqlite_nif *)arg;
     if (db->sqlite)
     {
         sqlite3_close_v2(db->sqlite);
@@ -41,7 +41,7 @@ db_type_destructor(ErlNifEnv *env, void *arg)
 static void
 stmt_type_destructor(ErlNifEnv *env, void *arg)
 {
-    xqlite_stmt *stmt = (xqlite_stmt *)arg;
+    sqlite_nif_stmt *stmt = (sqlite_nif_stmt *)arg;
     if (stmt->sqlite)
     {
         sqlite3_finalize(stmt->sqlite);
@@ -61,11 +61,11 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     am_done = enif_make_atom(env, "done");
     am_rows = enif_make_atom(env, "rows");
 
-    db_t = enif_open_resource_type(env, "xqlite", "db", db_type_destructor, ERL_NIF_RT_CREATE, NULL);
+    db_t = enif_open_resource_type(env, "sqlite_nif", "db", db_type_destructor, ERL_NIF_RT_CREATE, NULL);
     if (!db_t)
         return -1;
 
-    stmt_t = enif_open_resource_type(env, "xqlite", "stmt", stmt_type_destructor, ERL_NIF_RT_CREATE, NULL);
+    stmt_t = enif_open_resource_type(env, "sqlite_nif", "stmt", stmt_type_destructor, ERL_NIF_RT_CREATE, NULL);
     if (!stmt_t)
         return -1;
 
@@ -89,7 +89,7 @@ make_badarg(ErlNifEnv *env, ERL_NIF_TERM arg)
 }
 
 static ERL_NIF_TERM
-xqlite_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     ErlNifBinary path;
     if (!enif_inspect_iolist_as_binary(env, argv[0], &path))
@@ -99,7 +99,7 @@ xqlite_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_get_int(env, argv[1], &flags))
         return make_badarg(env, argv[1]);
 
-    xqlite *db = enif_alloc_resource(db_t, sizeof(xqlite));
+    sqlite_nif *db = enif_alloc_resource(db_t, sizeof(sqlite_nif));
     if (!db)
         return enif_raise_exception(env, am_system_error);
 
@@ -117,9 +117,9 @@ xqlite_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -137,9 +137,9 @@ xqlite_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -151,8 +151,8 @@ xqlite_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_get_int(env, argv[2], &flags))
         return make_badarg(env, argv[2]);
 
-    xqlite_stmt *stmt;
-    stmt = enif_alloc_resource(stmt_t, sizeof(xqlite_stmt));
+    sqlite_nif_stmt *stmt;
+    stmt = enif_alloc_resource(stmt_t, sizeof(sqlite_nif_stmt));
     if (!stmt)
         return enif_raise_exception(env, am_system_error);
 
@@ -170,9 +170,9 @@ xqlite_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -190,9 +190,9 @@ xqlite_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -210,9 +210,9 @@ xqlite_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_integer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_integer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -229,9 +229,9 @@ xqlite_bind_integer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_float(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_float(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -248,9 +248,9 @@ xqlite_bind_float(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_null(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_null(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -263,9 +263,9 @@ xqlite_bind_null(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_reset(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_reset(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -306,9 +306,9 @@ make_row(ErlNifEnv *env, sqlite3_stmt *stmt, ERL_NIF_TERM *columns, unsigned int
 }
 
 static ERL_NIF_TERM
-xqlite_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -327,9 +327,9 @@ xqlite_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -369,9 +369,9 @@ xqlite_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -380,9 +380,9 @@ xqlite_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -398,9 +398,9 @@ xqlite_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
 // TODO refactor
 static ERL_NIF_TERM
-xqlite_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -503,9 +503,9 @@ xqlite_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -539,9 +539,9 @@ xqlite_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -550,9 +550,9 @@ xqlite_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_total_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_total_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -561,9 +561,9 @@ xqlite_total_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_clear_bindings(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_clear_bindings(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -572,9 +572,9 @@ xqlite_clear_bindings(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_enable_load_extension(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_enable_load_extension(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -596,9 +596,9 @@ xqlite_enable_load_extension(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]
 }
 
 static ERL_NIF_TERM
-xqlite_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -607,9 +607,9 @@ xqlite_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_expanded_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_expanded_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -620,9 +620,9 @@ xqlite_expanded_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_get_autocommit(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_get_autocommit(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -631,9 +631,9 @@ xqlite_get_autocommit(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_last_insert_rowid(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_last_insert_rowid(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -642,16 +642,16 @@ xqlite_last_insert_rowid(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_memory_used(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_memory_used(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite3_int64 memory_used = sqlite3_memory_used();
     return enif_make_int64(env, memory_used);
 }
 
 static ERL_NIF_TERM
-xqlite_column_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_column_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -660,9 +660,9 @@ xqlite_column_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -678,9 +678,9 @@ xqlite_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -700,9 +700,9 @@ xqlite_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_parameter_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_parameter_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -711,9 +711,9 @@ xqlite_bind_parameter_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_parameter_index(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_parameter_index(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -726,9 +726,9 @@ xqlite_bind_parameter_index(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_bind_parameter_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_bind_parameter_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite_stmt *stmt;
+    sqlite_nif_stmt *stmt;
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
@@ -744,9 +744,9 @@ xqlite_bind_parameter_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_exec(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_exec(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    xqlite *db;
+    sqlite_nif *db;
     if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
         return make_badarg(env, argv[0]);
 
@@ -759,7 +759,7 @@ xqlite_exec(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_errstr(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_errstr(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     int rc;
     if (!enif_get_int(env, argv[0], &rc))
@@ -770,12 +770,12 @@ xqlite_errstr(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ERL_NIF_TERM
-xqlite_errmsg(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_errmsg(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite3 *sqlite;
 
-    xqlite *db;
-    xqlite_stmt *stmt;
+    sqlite_nif *db;
+    sqlite_nif_stmt *stmt;
 
     if (enif_get_resource(env, argv[0], db_t, (void **)&db))
     {
@@ -798,52 +798,52 @@ xqlite_errmsg(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 }
 
 static ErlNifFunc nif_funcs[] = {
-    {"dirty_io_open_nif", 2, xqlite_open, ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"dirty_io_close_nif", 1, xqlite_close, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_io_open_nif", 2, sqlite_nif_open, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_io_close_nif", 1, sqlite_nif_close, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"prepare_nif", 3, xqlite_prepare, ERL_NIF_DIRTY_JOB_CPU_BOUND},
-    {"finalize", 1, xqlite_finalize, ERL_NIF_DIRTY_JOB_CPU_BOUND},
-    {"reset", 1, xqlite_reset, ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"prepare_nif", 3, sqlite_nif_prepare, ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"finalize", 1, sqlite_nif_finalize, ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"reset", 1, sqlite_nif_reset, ERL_NIF_DIRTY_JOB_CPU_BOUND},
 
-    {"bind_parameter_count", 1, xqlite_bind_parameter_count, 0},
-    {"bind_parameter_index_nif", 2, xqlite_bind_parameter_index, 0},
-    {"bind_parameter_name", 2, xqlite_bind_parameter_name, 0},
-    {"bind_text_nif", 3, xqlite_bind_text, 0},
-    {"bind_blob_nif", 3, xqlite_bind_blob, 0},
-    {"bind_integer_nif", 3, xqlite_bind_integer, 0},
-    {"bind_float_nif", 3, xqlite_bind_float, 0},
-    {"bind_null_nif", 2, xqlite_bind_null, 0},
-    {"clear_bindings_nif", 1, xqlite_clear_bindings, 0},
+    {"bind_parameter_count", 1, sqlite_nif_bind_parameter_count, 0},
+    {"bind_parameter_index_nif", 2, sqlite_nif_bind_parameter_index, 0},
+    {"bind_parameter_name", 2, sqlite_nif_bind_parameter_name, 0},
+    {"bind_text_nif", 3, sqlite_nif_bind_text, 0},
+    {"bind_blob_nif", 3, sqlite_nif_bind_blob, 0},
+    {"bind_integer_nif", 3, sqlite_nif_bind_integer, 0},
+    {"bind_float_nif", 3, sqlite_nif_bind_float, 0},
+    {"bind_null_nif", 2, sqlite_nif_bind_null, 0},
+    {"clear_bindings_nif", 1, sqlite_nif_clear_bindings, 0},
 
-    {"step_nif", 1, xqlite_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"unsafe_step_nif", 1, xqlite_step, 0},
-    {"dirty_io_step_nif", 2, xqlite_multi_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"step_nif", 2, xqlite_multi_step, 0},
-    {"exec_nif", 2, xqlite_exec, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"step_nif", 1, sqlite_nif_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"unsafe_step_nif", 1, sqlite_nif_step, 0},
+    {"dirty_io_step_nif", 2, sqlite_nif_multi_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"step_nif", 2, sqlite_nif_multi_step, 0},
+    {"exec_nif", 2, sqlite_nif_exec, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"get_autocommit", 1, xqlite_get_autocommit, 0},
+    {"get_autocommit", 1, sqlite_nif_get_autocommit, 0},
 
-    {"interrupt", 1, xqlite_interrupt, 0},
+    {"interrupt", 1, sqlite_nif_interrupt, 0},
 
-    {"dirty_io_fetch_all_nif", 1, xqlite_fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"dirty_io_insert_all_nif", 3, xqlite_insert_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_io_fetch_all_nif", 1, sqlite_nif_fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_io_insert_all_nif", 3, sqlite_nif_insert_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"column_count", 1, xqlite_column_count, 0},
-    {"column_name", 2, xqlite_column_name, 0},
-    {"column_names", 1, xqlite_column_names, 0},
+    {"column_count", 1, sqlite_nif_column_count, 0},
+    {"column_name", 2, sqlite_nif_column_name, 0},
+    {"column_names", 1, sqlite_nif_column_names, 0},
 
-    {"changes", 1, xqlite_changes64, 0},
-    {"total_changes", 1, xqlite_total_changes64, 0},
-    {"last_insert_rowid", 1, xqlite_last_insert_rowid, 0},
+    {"changes", 1, sqlite_nif_changes64, 0},
+    {"total_changes", 1, sqlite_nif_total_changes64, 0},
+    {"last_insert_rowid", 1, sqlite_nif_last_insert_rowid, 0},
 
-    {"enable_load_extension_nif", 2, xqlite_enable_load_extension, 0},
+    {"enable_load_extension_nif", 2, sqlite_nif_enable_load_extension, 0},
 
-    {"sql", 1, xqlite_sql, 0},
-    {"expanded_sql", 1, xqlite_expanded_sql, 0},
+    {"sql", 1, sqlite_nif_sql, 0},
+    {"expanded_sql", 1, sqlite_nif_expanded_sql, 0},
 
-    {"memory_used", 0, xqlite_memory_used, 0},
-    {"errstr", 1, xqlite_errstr, 0},
-    {"errmsg", 1, xqlite_errmsg, 0},
+    {"memory_used", 0, sqlite_nif_memory_used, 0},
+    {"errstr", 1, sqlite_nif_errstr, 0},
+    {"errmsg", 1, sqlite_nif_errmsg, 0},
 };
 
-ERL_NIF_INIT(Elixir.XQLite, nif_funcs, on_load, NULL, NULL, NULL)
+ERL_NIF_INIT(Elixir.SQLiteNIF, nif_funcs, on_load, NULL, NULL, NULL)

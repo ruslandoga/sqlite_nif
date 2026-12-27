@@ -1,4 +1,4 @@
-# XQLite domain docs
+# SQLiteNIF domain docs
 
 Before exploring the code, read `GLOSSARY.md` at the repository root and any relevant architecture decision records in `docs/adr/`. If either is missing, continue silently.
 

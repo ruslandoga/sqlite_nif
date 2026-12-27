@@ -1,12 +1,12 @@
-defmodule XQLite.MixProject do
+defmodule SQLiteNIF.MixProject do
   use Mix.Project
 
   @version "0.1.0"
-  @repo_url "https://github.com/ruslandoga/xqlite"
+  @repo_url "https://github.com/ruslandoga/sqlite_nif"
 
   def project do
     [
-      app: :xqlite,
+      app: :sqlite_nif,
       version: @version,
       elixir: "~> 1.17",
       compilers: [:elixir_make | Mix.compilers()],
@@ -24,9 +24,9 @@ defmodule XQLite.MixProject do
       ],
       description: "SQLite NIFs",
       # docs
-      name: "XQLite",
+      name: "SQLiteNIF",
       docs: [
-        main: "XQLite",
+        main: "SQLiteNIF",
         source_url: @repo_url,
         source_ref: "v#{@version}"
       ]

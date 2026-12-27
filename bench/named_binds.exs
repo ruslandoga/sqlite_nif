@@ -9,23 +9,23 @@
 Benchee.run(
   %{
     "bind_parameter_index" => fn %{stmt: stmt} ->
-      XQLite.bind_parameter_index(stmt, ":value")
+      SQLiteNIF.bind_parameter_index(stmt, ":value")
     end,
     "named bind_null" => fn %{stmt: stmt} ->
-      XQLite.bind_null(stmt, XQLite.bind_parameter_index(stmt, ":value"))
+      SQLiteNIF.bind_null(stmt, SQLiteNIF.bind_parameter_index(stmt, ":value"))
     end,
     "bind_null" => fn %{stmt: stmt} ->
-      XQLite.bind_null(stmt, 1)
+      SQLiteNIF.bind_null(stmt, 1)
     end
   },
   before_scenario: fn _input ->
-    db = XQLite.open(":memory:", [:readonly, :nomutex])
-    stmt = XQLite.prepare(db, "select :value")
+    db = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
+    stmt = SQLiteNIF.prepare(db, "select :value")
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    XQLite.finalize(stmt)
-    XQLite.close(db)
+    SQLiteNIF.finalize(stmt)
+    SQLiteNIF.close(db)
   end,
   # https://github.com/bencheeorg/benchee/issues/389#issuecomment-1801511676
   time: 1

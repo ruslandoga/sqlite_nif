@@ -1,12 +1,12 @@
 Just a bunch of SQLite NIFs.
 
 ```elixir
-Mix.install([{:xqlite, github: "ruslandoga/xqlite"}], force: true)
+Mix.install([{:sqlite_nif, github: "ruslandoga/sqlite_nif"}], force: true)
 
-db = XQLite.open(":memory:", [:readwrite])
+db = SQLiteNIF.open(":memory:", [:readwrite])
 
 stmt =
-  XQLite.prepare(db, """
+  SQLiteNIF.prepare(db, """
   SELECT * FROM (VALUES
     (112, 'Hello, ' || :database || '!', date(), -1.0),
     (105, 'Insert a lot of rows per batch', date('now', '-1 day'), 1.41421),
@@ -15,11 +15,11 @@ stmt =
   )
   """)
 
-XQLite.bind_text(stmt, XQLite.bind_parameter_index(stmt, ":database"), "ClickHouse")
-XQLite.bind_float(stmt, XQLite.bind_parameter_index(stmt, ":pi"), 3.14159)
-XQLite.bind_text(stmt, XQLite.bind_parameter_index(stmt, ":day"), Date.to_iso8601(~D[2025-03-14]))
+SQLiteNIF.bind_text(stmt, SQLiteNIF.bind_parameter_index(stmt, ":database"), "ClickHouse")
+SQLiteNIF.bind_float(stmt, SQLiteNIF.bind_parameter_index(stmt, ":pi"), 3.14159)
+SQLiteNIF.bind_text(stmt, SQLiteNIF.bind_parameter_index(stmt, ":day"), Date.to_iso8601(~D[2025-03-14]))
 
-XQLite.fetch_all(stmt)
+SQLiteNIF.fetch_all(stmt)
 # [
 #   [112, "Hello, ClickHouse!", "2025-06-05", -1.0],
 #   [105, "Insert a lot of rows per batch", "2025-06-04", 1.41421],

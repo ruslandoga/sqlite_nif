@@ -1,4 +1,4 @@
-defmodule XQLite do
+defmodule SQLiteNIF do
   @moduledoc "SQLite bindings for Elixir"
 
   @type db :: reference
@@ -59,9 +59,9 @@ defmodule XQLite do
   @doc """
   Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html)
 
-      iex> _writer = XQLite.open("test.db", [:readwrite, :create, :wal, :exrescode])
-      iex> _reader = XQLite.open("test.db", [:readonly, :exrescode])
-      iex> _memory = XQLite.open(":memory:", [:readwrite])
+      iex> _writer = SQLiteNIF.open("test.db", [:readwrite, :create, :wal, :exrescode])
+      iex> _reader = SQLiteNIF.open("test.db", [:readonly, :exrescode])
+      iex> _memory = SQLiteNIF.open(":memory:", [:readwrite])
 
   """
   @spec open(Path.t(), [open_flag]) :: db
@@ -79,8 +79,8 @@ defmodule XQLite do
   @doc """
   Closes a database using [sqlite3_close_v2()](https://www.sqlite.org/c3ref/close.html)
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> XQLite.close(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> SQLiteNIF.close(db)
       :ok
 
   """
@@ -121,12 +121,12 @@ defmodule XQLite do
   @doc """
   Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html)
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> XQLite.prepare(db, "SELECT ?", [:persistent])
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> XQLite.prepare(db, "SEL 42")
-      ** (XQLite.Error) near "SEL": syntax error
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> SQLiteNIF.prepare(db, "SEL 42")
+      ** (SQLiteNIF.Error) near "SEL": syntax error
 
   """
   @spec prepare(db, binary, [prepare_flag]) :: stmt
@@ -144,9 +144,9 @@ defmodule XQLite do
   @doc """
   Returns number of SQL parameters in a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?, ?")
-      iex> XQLite.bind_parameter_count(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?, ?")
+      iex> SQLiteNIF.bind_parameter_count(stmt)
       2
 
   """
@@ -156,9 +156,9 @@ defmodule XQLite do
   @doc """
   Returns the index of a named parameter in a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
-      iex> XQLite.bind_parameter_index(stmt, ":name")
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
+      iex> SQLiteNIF.bind_parameter_index(stmt, ":name")
       1
 
   """
@@ -172,14 +172,14 @@ defmodule XQLite do
   @doc """
   Returns the name of a parameter in a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
-      iex> XQLite.bind_parameter_name(stmt, 1)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
+      iex> SQLiteNIF.bind_parameter_name(stmt, 1)
       ":name"
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_parameter_name(stmt, 1)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_parameter_name(stmt, 1)
       nil
 
   """
@@ -189,15 +189,15 @@ defmodule XQLite do
   @doc """
   Binds a text value to a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_text(stmt, 1, "Alice")
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_text(stmt, 1, "Alice")
       :ok
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1")
-      iex> XQLite.bind_text(stmt, 1, "Alice")
-      ** (XQLite.Error) column index out of range
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> SQLiteNIF.bind_text(stmt, 1, "Alice")
+      ** (SQLiteNIF.Error) column index out of range
 
   """
   @spec bind_text(stmt, integer, String.t()) :: :ok
@@ -213,9 +213,9 @@ defmodule XQLite do
   @doc """
   Binds a blob value to a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_blob(stmt, 1, <<0, 0, 0>>)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_blob(stmt, 1, <<0, 0, 0>>)
       :ok
 
   """
@@ -232,9 +232,9 @@ defmodule XQLite do
   @doc """
   Binds an integer value to a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_integer(stmt, 1, 42)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
       :ok
 
   """
@@ -251,9 +251,9 @@ defmodule XQLite do
   @doc """
   Binds a float value to a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_float(stmt, 1, 3.14)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_float(stmt, 1, 3.14)
       :ok
 
   """
@@ -270,9 +270,9 @@ defmodule XQLite do
   @doc """
   Binds a null value to a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_null(stmt, 1)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_null(stmt, 1)
       :ok
 
   """
@@ -289,13 +289,13 @@ defmodule XQLite do
   @doc """
   Resets a prepared statement using [sqlite3_reset()](https://www.sqlite.org/c3ref/reset.html)
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_integer(stmt, 1, 42)
-      iex> XQLite.step(stmt)
-      iex> :ok = XQLite.reset(stmt)
-      iex> XQLite.bind_text(stmt, 1, "answer")
-      iex> XQLite.step(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> SQLiteNIF.step(stmt)
+      iex> :ok = SQLiteNIF.reset(stmt)
+      iex> SQLiteNIF.bind_text(stmt, 1, "answer")
+      iex> SQLiteNIF.step(stmt)
       {:row, ["answer"]}
 
   """
@@ -305,9 +305,9 @@ defmodule XQLite do
   @doc """
   Releases resources associated with a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.finalize(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.finalize(stmt)
       :ok
 
   """
@@ -317,10 +317,10 @@ defmodule XQLite do
   @doc """
   Executes a prepared statement once.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1")
-      iex> {:row, [1]} = XQLite.step(stmt)
-      iex> XQLite.step(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> {:row, [1]} = SQLiteNIF.step(stmt)
+      iex> SQLiteNIF.step(stmt)
       :done
 
   """
@@ -350,9 +350,9 @@ defmodule XQLite do
   @doc """
   Executes a prepared statement `count` times.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "select 1")
-      iex> XQLite.step(stmt, 2)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "select 1")
+      iex> SQLiteNIF.step(stmt, 2)
       {:done, [[1]]}
 
   """
@@ -380,20 +380,20 @@ defmodule XQLite do
   @doc """
   Causes any pending operation to stop at its earliest opportunity.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
       iex> cte = \"""
       ...> with recursive c(x) as (
       ...>   values(1) union all
       ...>   select x+1 from c where x < 10000000000000
       ...> ) select sum(x) from c
       ...> \"""
-      iex> stmt = XQLite.prepare(db, cte)
+      iex> stmt = SQLiteNIF.prepare(db, cte)
       iex> spawn(fn ->
       ...>   :timer.sleep(10)
-      ...>   :ok = XQLite.interrupt(db)
+      ...>   :ok = SQLiteNIF.interrupt(db)
       ...> end)
-      iex> XQLite.step(stmt)
-      ** (XQLite.Error) interrupted
+      iex> SQLiteNIF.step(stmt)
+      ** (SQLiteNIF.Error) interrupted
 
   """
   @spec interrupt(db) :: :ok
@@ -402,9 +402,9 @@ defmodule XQLite do
   @doc """
   Returns all rows from a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1")
-      iex> XQLite.fetch_all(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> SQLiteNIF.fetch_all(stmt)
       [[1]]
 
   """
@@ -421,19 +421,19 @@ defmodule XQLite do
   @doc """
   Bulk-inserts rows into a prepared statement. Must be called inside a transaction.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> insert = XQLite.prepare(db, "INSERT INTO users (name) VALUES (?)")
-      iex> XQLite.exec(db, "BEGIN IMMEDIATE")
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> insert = SQLiteNIF.prepare(db, "INSERT INTO users (name) VALUES (?)")
+      iex> SQLiteNIF.exec(db, "BEGIN IMMEDIATE")
       iex> try do
-      ...>   XQLite.insert_all(insert, [:text], [["Alice"], [nil], ["Bob"]])
+      ...>   SQLiteNIF.insert_all(insert, [:text], [["Alice"], [nil], ["Bob"]])
       ...> rescue
       ...>   e ->
-      ...>     XQLite.exec(db, "ROLLBACK")
+      ...>     SQLiteNIF.exec(db, "ROLLBACK")
       ...>     reraise(e, __STACKTRACE__)
       ...> else
       ...>   _ ->
-      ...>     XQLite.exec(db, "COMMIT")
+      ...>     SQLiteNIF.exec(db, "COMMIT")
       ...> end
 
   """
@@ -461,10 +461,10 @@ defmodule XQLite do
   @doc """
   Returns the number of rows changed by the most recent statement.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> XQLite.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
-      iex> XQLite.changes(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> SQLiteNIF.changes(db)
       2
 
   """
@@ -474,11 +474,11 @@ defmodule XQLite do
   @doc """
   Returns the total number of rows changed since the database connection was open.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> XQLite.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
-      iex> XQLite.exec(db, "INSERT INTO users (name) VALUES ('Charlie')")
-      iex> XQLite.total_changes(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Charlie')")
+      iex> SQLiteNIF.total_changes(db)
       3
 
   """
@@ -488,11 +488,11 @@ defmodule XQLite do
   @doc """
   Resets all bindings on a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT ?")
-      iex> XQLite.bind_integer(stmt, 1, 42)
-      iex> :ok = XQLite.clear_bindings(stmt)
-      iex> XQLite.step(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> :ok = SQLiteNIF.clear_bindings(stmt)
+      iex> SQLiteNIF.step(stmt)
       {:row, [nil]}
 
   """
@@ -509,9 +509,9 @@ defmodule XQLite do
   @doc """
   Enables or disables extension loading.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> XQLite.enable_load_extension(db, true)
-      iex> XQLite.enable_load_extension(db, false)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> SQLiteNIF.enable_load_extension(db, true)
+      iex> SQLiteNIF.enable_load_extension(db, false)
       :ok
 
   """
@@ -528,10 +528,10 @@ defmodule XQLite do
   @doc """
   Returns the SQL text used to create a prepared statement.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "select ?")
-      iex> XQLite.bind_integer(stmt, 1, 42)
-      iex> XQLite.sql(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "select ?")
+      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> SQLiteNIF.sql(stmt)
       "select ?"
 
   """
@@ -541,10 +541,10 @@ defmodule XQLite do
   @doc """
   Returns the SQL text used to create a prepared statement with bound parameters expanded.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "select ?")
-      iex> XQLite.bind_integer(stmt, 1, 42)
-      iex> XQLite.expanded_sql(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "select ?")
+      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> SQLiteNIF.expanded_sql(stmt)
       "select 42"
 
   """
@@ -554,13 +554,13 @@ defmodule XQLite do
   @doc """
   Tests for auto-commit mode.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.get_autocommit(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.get_autocommit(db)
       1
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "begin")
-      iex> XQLite.get_autocommit(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "begin")
+      iex> SQLiteNIF.get_autocommit(db)
       0
 
   """
@@ -570,10 +570,10 @@ defmodule XQLite do
   @doc """
   Returns the rowid of the most recent successful INSERT.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> XQLite.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
-      iex> XQLite.last_insert_rowid(db)
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> SQLiteNIF.last_insert_rowid(db)
       2
 
   """
@@ -583,11 +583,11 @@ defmodule XQLite do
   @doc """
   Returns the number of bytes of memory currently outstanding (malloced but not freed).
 
-      iex> XQLite.memory_used()
+      iex> SQLiteNIF.memory_used()
       0
 
-      iex> XQLite.open(":memory:", [:readonly])
-      iex> memory_used = XQLite.memory_used()
+      iex> SQLiteNIF.open(":memory:", [:readonly])
+      iex> memory_used = SQLiteNIF.memory_used()
       iex> memory_used > 0
       true
 
@@ -598,9 +598,9 @@ defmodule XQLite do
   @doc """
   Returns number of columns in a result set.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1, 2, 3")
-      iex> XQLite.column_count(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1, 2, 3")
+      iex> SQLiteNIF.column_count(stmt)
       3
 
   """
@@ -610,9 +610,9 @@ defmodule XQLite do
   @doc """
   Returns the name of a column in a result set.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
-      iex> XQLite.column_name(stmt, 0)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
+      iex> SQLiteNIF.column_name(stmt, 0)
       "one"
 
   """
@@ -622,9 +622,9 @@ defmodule XQLite do
   @doc """
   Returns the names of all columns in a result set.
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> stmt = XQLite.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
-      iex> XQLite.column_names(stmt)
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
+      iex> SQLiteNIF.column_names(stmt)
       ["one", "two", "three"]
 
   """
@@ -634,13 +634,13 @@ defmodule XQLite do
   @doc """
   Executes an SQL statement.
 
-      iex> db = XQLite.open(":memory:", [:readwrite])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
       :ok
 
-      iex> db = XQLite.open(":memory:", [:readonly])
-      iex> XQLite.exec(db, "CREATE TABLE users (name TEXT)")
-      ** (XQLite.Error) attempt to write a readonly database
+      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      ** (SQLiteNIF.Error) attempt to write a readonly database
 
   """
   @spec exec(db, String.t()) :: :ok
@@ -671,8 +671,8 @@ defmodule XQLite do
 
   @doc false
   def load_nif do
-    :code.priv_dir(:xqlite)
-    |> :filename.join(~c"xqlite")
+    :code.priv_dir(:sqlite_nif)
+    |> :filename.join(~c"sqlite_nif")
     |> :erlang.load_nif(0)
   end
 end

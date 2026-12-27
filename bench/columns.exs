@@ -1,16 +1,16 @@
 defmodule Bench do
   def columns_count_and_name_all(%{stmt: stmt}) do
-    columns_all(stmt, XQLite.column_count(stmt))
+    columns_all(stmt, SQLiteNIF.column_count(stmt))
   end
 
   defp columns_all(stmt, idx) when idx > 0 do
-    [XQLite.column_name(stmt, idx) | columns_all(stmt, idx - 1)]
+    [SQLiteNIF.column_name(stmt, idx) | columns_all(stmt, idx - 1)]
   end
 
   defp columns_all(_stmt, 0), do: []
 
   def column_names(%{stmt: stmt}) do
-    XQLite.column_names(stmt)
+    SQLiteNIF.column_names(stmt)
   end
 end
 
@@ -29,13 +29,13 @@ Benchee.run(
       fn columns -> {columns, columns} end
     ),
   before_scenario: fn columns ->
-    db = XQLite.open(":memory:", [:readonly])
-    stmt = XQLite.prepare(db, "SELECT " <> columns)
+    db = SQLiteNIF.open(":memory:", [:readonly])
+    stmt = SQLiteNIF.prepare(db, "SELECT " <> columns)
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    XQLite.finalize(stmt)
-    XQLite.close(db)
+    SQLiteNIF.finalize(stmt)
+    SQLiteNIF.close(db)
   end,
   time: 2
 )
