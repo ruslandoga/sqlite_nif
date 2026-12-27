@@ -138,10 +138,20 @@ defmodule SQLiteNIF.HardeningTest do
     assert :ok = SQLiteNIF.close(db)
   end
 
-  describe "abandoned cursors" do
+  test "statements can be finalized in any order", %{db: db} do
+    [first, second, third, fourth] = for n <- 1..4, do: SQLiteNIF.prepare(db, "select #{n}")
+    assert :ok = SQLiteNIF.finalize(second)
+    assert :ok = SQLiteNIF.finalize(fourth)
+    assert :ok = SQLiteNIF.finalize(first)
+    assert [[3]] = SQLiteNIF.fetch_all(third)
+    assert :ok = SQLiteNIF.close(db)
+    assert :ok = SQLiteNIF.finalize(third)
+  end
+
+  @sqlite_busy 5
+
+  describe "cursor ownership" do
     @describetag :tmp_dir
-    @sqlite_busy 5
-    @sqlite_locked 6
 
     setup %{tmp_dir: dir} do
       path = Path.join(dir, "cursor.db")
@@ -151,17 +161,25 @@ defmodule SQLiteNIF.HardeningTest do
       %{reader: reader, writer: writer}
     end
 
-    test "regular calls leave cleanup to a dirty call", %{reader: reader, writer: writer} do
-      stmt = SQLiteNIF.prepare(reader, "select ?")
+    test "finalizing before checkin releases the read lock", %{reader: reader, writer: writer} do
+      stmt = SQLiteNIF.prepare(reader, "select n from items")
+      assert {:row, [1]} = SQLiteNIF.step(stmt)
+      assert_read_lock(writer)
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.exec(writer, "begin exclusive")
+      assert :ok = SQLiteNIF.close(writer)
+    end
+
+    test "discarding the connection releases a cursor abandoned by a borrower", %{
+      reader: reader,
+      writer: writer
+    } do
       cursor = hold_cursor(reader)
       release_cursor(cursor)
-
-      assert :ok = SQLiteNIF.bind_integer(stmt, 1, 1)
-      assert 2 == SQLiteNIF.changes(reader)
+      assert :ok = SQLiteNIF.exec(reader, "select 1")
       assert_read_lock(writer)
-
-      assert :ok = exec_after_gc(reader, "drop table items", @sqlite_locked, 100)
-      assert :ok = SQLiteNIF.exec(writer, "begin exclusive")
+      assert :ok = SQLiteNIF.close(reader)
+      assert :ok = begin_after_gc(writer, 100)
       assert :ok = SQLiteNIF.close(writer)
     end
 
@@ -174,7 +192,7 @@ defmodule SQLiteNIF.HardeningTest do
       assert_read_lock(writer)
 
       release_cursor(cursor)
-      assert :ok = exec_after_gc(writer, "begin exclusive", @sqlite_busy, 100)
+      assert :ok = begin_after_gc(writer, 100)
       assert_raise ArgumentError, fn -> SQLiteNIF.changes(reader) end
       assert :ok = SQLiteNIF.close(writer)
     end
@@ -211,13 +229,13 @@ defmodule SQLiteNIF.HardeningTest do
   end
 
   # The resource destructor may run after the process exits.
-  defp exec_after_gc(db, sql, code, attempts) do
-    SQLiteNIF.exec(db, sql)
+  defp begin_after_gc(writer, attempts) do
+    SQLiteNIF.exec(writer, "begin exclusive")
   rescue
     error in SQLiteNIF.Error ->
-      if error.code == code and attempts > 0 do
+      if error.code == @sqlite_busy and attempts > 0 do
         Process.sleep(5)
-        exec_after_gc(db, sql, code, attempts - 1)
+        begin_after_gc(writer, attempts - 1)
       else
         reraise error, __STACKTRACE__
       end
