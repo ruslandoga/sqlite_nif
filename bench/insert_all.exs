@@ -37,27 +37,27 @@ resource = fn input ->
   if File.exists?(path <> "-wal"), do: File.rm!(path <> "-wal")
   if File.exists?(path <> "-shm"), do: File.rm!(path <> "-shm")
 
-  db = XQLite.open(path, flags)
-  XQLite.exec(db, create)
+  db = SQLiteNIF.open(path, flags)
+  SQLiteNIF.exec(db, create)
 
-  begin = XQLite.prepare(db, "begin immediate", [:persistent])
-  insert = XQLite.prepare(db, insert, [:persistent])
-  rollback = XQLite.prepare(db, "rollback", [:persistent])
+  begin = SQLiteNIF.prepare(db, "begin immediate", [:persistent])
+  insert = SQLiteNIF.prepare(db, insert, [:persistent])
+  rollback = SQLiteNIF.prepare(db, "rollback", [:persistent])
 
   %{
     before_scenario: fn ->
-      :done = XQLite.step(begin)
+      :done = SQLiteNIF.step(begin)
     end,
     db: db,
     insert: insert,
     types: types,
     rows: rows,
     after_scenario: fn ->
-      :done = XQLite.step(rollback)
-      XQLite.finalize(begin)
-      XQLite.finalize(insert)
-      XQLite.finalize(rollback)
-      XQLite.close(db)
+      :done = SQLiteNIF.step(rollback)
+      SQLiteNIF.finalize(begin)
+      SQLiteNIF.finalize(insert)
+      SQLiteNIF.finalize(rollback)
+      SQLiteNIF.close(db)
     end
   }
 end
@@ -101,7 +101,7 @@ Benchee.run(
   %{
     "insert_all" => fn input ->
       %{insert: insert, types: types, rows: rows} = input
-      XQLite.insert_all(insert, types, rows)
+      SQLiteNIF.insert_all(insert, types, rows)
     end
   },
   inputs:

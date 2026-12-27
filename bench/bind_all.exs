@@ -18,20 +18,20 @@
 
 Benchee.run(
   %{
-    "bind_null" => fn %{stmt: stmt} -> XQLite.bind_null(stmt, 1) end,
-    "bind_integer" => fn %{stmt: stmt} -> XQLite.bind_integer(stmt, 1, 100) end,
-    "bind_float" => fn %{stmt: stmt} -> XQLite.bind_float(stmt, 1, 42.5) end,
-    "bind_text" => fn %{stmt: stmt} -> XQLite.bind_text(stmt, 1, "hello") end,
-    "bind_blob" => fn %{stmt: stmt} -> XQLite.bind_blob(stmt, 1, <<0, 0, 0>>) end
+    "bind_null" => fn %{stmt: stmt} -> SQLiteNIF.bind_null(stmt, 1) end,
+    "bind_integer" => fn %{stmt: stmt} -> SQLiteNIF.bind_integer(stmt, 1, 100) end,
+    "bind_float" => fn %{stmt: stmt} -> SQLiteNIF.bind_float(stmt, 1, 42.5) end,
+    "bind_text" => fn %{stmt: stmt} -> SQLiteNIF.bind_text(stmt, 1, "hello") end,
+    "bind_blob" => fn %{stmt: stmt} -> SQLiteNIF.bind_blob(stmt, 1, <<0, 0, 0>>) end
   },
   before_scenario: fn _input ->
-    db = XQLite.open(":memory:", [:readonly, :nomutex])
-    stmt = XQLite.prepare(db, "select ?")
+    db = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
+    stmt = SQLiteNIF.prepare(db, "select ?")
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    XQLite.finalize(stmt)
-    XQLite.close(db)
+    SQLiteNIF.finalize(stmt)
+    SQLiteNIF.close(db)
   end,
   # https://github.com/bencheeorg/benchee/issues/389#issuecomment-1801511676
   time: 1

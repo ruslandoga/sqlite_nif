@@ -10,4 +10,4 @@ When triaging an issue, choose one category and one state from [the label guide]
 
 ### Domain docs
 
-XQLite shares one glossary and one set of architecture decisions across Elixir and C. Read [the domain guide](docs/agents/domain.md) before exploring the code.
+SQLiteNIF shares one glossary and one set of architecture decisions across Elixir and C. Read [the domain guide](docs/agents/domain.md) before exploring the code.
