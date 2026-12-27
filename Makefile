@@ -34,6 +34,7 @@ $(LIB): $(BUILD)/sqlite3.o $(BUILD)/sqlite_nif.o | $(PRIV)
 	$(CC) $^ $(LDFLAGS) $(SQLITE_NIF_LDFLAGS) -o $@
 
 $(BUILD)/sqlite_nif.o: c_src/sqlite3.h
+$(BUILD)/sqlite3.o: CFLAGS += -DSQLITE_ENABLE_API_ARMOR -DSQLITE_DEFAULT_DEFENSIVE -DSQLITE_TRUSTED_SCHEMA=0
 
 $(BUILD)/%.o: c_src/%.c Makefile | $(BUILD)
 	@echo " CC $(notdir $@)"
