@@ -1,5 +1,19 @@
 defmodule SQLiteNIF do
-  @moduledoc "SQLite bindings for Elixir"
+  @moduledoc """
+  SQLite bindings for Elixir.
+
+  Calls on the same connection run one at a time, including calls on its
+  statements. `interrupt/1` can run while another call is in progress.
+  Coordinate access across calls when sharing a transaction or a statement
+  between processes.
+
+  Closing a connection invalidates its statements. You can still finalize
+  them. Repeated calls to `close/1` and `finalize/1` return `:ok`. Other
+  uses of a closed connection or finalized statement raise `ArgumentError`.
+
+  Paths, SQL and parameter names cannot contain a zero byte. Bound text
+  and blobs can contain any byte.
+  """
 
   @type db :: reference
   @type stmt :: reference
@@ -57,7 +71,12 @@ defmodule SQLiteNIF do
   defp bor_open_flags([] = _done, result), do: result
 
   @doc """
-  Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html)
+  Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html).
+
+  SQLite defensive mode is on. For example, SQL cannot disable journaling
+  or directly change the schema version. Schema objects such as views and
+  triggers can only use functions and virtual tables that SQLite considers
+  safe (`trusted_schema` defaults to off).
 
       iex> _writer = SQLiteNIF.open("test.db", [:readwrite, :create, :wal, :exrescode])
       iex> _reader = SQLiteNIF.open("test.db", [:readonly, :exrescode])
@@ -68,10 +87,7 @@ defmodule SQLiteNIF do
   def open(path, flags) do
     flags = bor_open_flags(flags, 0)
 
-    case dirty_io_open_nif(c_str(path), flags) do
-      db when is_reference(db) -> db
-      rc -> raise Error, code: rc, message: errstr(rc)
-    end
+    unwrap(dirty_io_open_nif(c_str(path), flags))
   end
 
   defp dirty_io_open_nif(_path, _flags), do: :erlang.nif_error(:undef)
@@ -86,10 +102,7 @@ defmodule SQLiteNIF do
   """
   @spec close(db) :: :ok
   def close(db) do
-    case dirty_io_close_nif(db) do
-      :ok = ok -> ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    unwrap(dirty_io_close_nif(db))
   end
 
   defp dirty_io_close_nif(_db), do: :erlang.nif_error(:undef)
@@ -119,7 +132,9 @@ defmodule SQLiteNIF do
   defp bor_prepare_flags([] = _done, result), do: result
 
   @doc """
-  Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html)
+  Prepares the first statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html).
+
+  Raises `ArgumentError` if the SQL contains no statement.
 
       iex> db = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
@@ -133,10 +148,7 @@ defmodule SQLiteNIF do
   def prepare(db, sql, flags) do
     flags = bor_prepare_flags(flags, 0)
 
-    case prepare_nif(db, sql, flags) do
-      stmt when is_reference(stmt) -> stmt
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    unwrap(prepare_nif(db, sql, flags))
   end
 
   defp prepare_nif(_db, _sql, _flags), do: :erlang.nif_error(:undef)
@@ -202,10 +214,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_text(stmt, integer, String.t()) :: :ok
   def bind_text(stmt, index, text) do
-    case bind_text_nif(stmt, index, text) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(bind_text_nif(stmt, index, text))
   end
 
   defp bind_text_nif(_stmt, _index, _text), do: :erlang.nif_error(:undef)
@@ -221,10 +230,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_blob(stmt, integer, binary) :: :ok
   def bind_blob(stmt, index, blob) do
-    case bind_blob_nif(stmt, index, blob) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(bind_blob_nif(stmt, index, blob))
   end
 
   defp bind_blob_nif(_stmt, _index, _blob), do: :erlang.nif_error(:undef)
@@ -240,10 +246,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_integer(stmt, integer, integer) :: :ok
   def bind_integer(stmt, index, integer) do
-    case bind_integer_nif(stmt, index, integer) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(bind_integer_nif(stmt, index, integer))
   end
 
   defp bind_integer_nif(_stmt, _index, _integer), do: :erlang.nif_error(:undef)
@@ -259,10 +262,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_float(stmt, integer, float) :: :ok
   def bind_float(stmt, index, float) do
-    case bind_float_nif(stmt, index, float) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(bind_float_nif(stmt, index, float))
   end
 
   defp bind_float_nif(_stmt, _index, _float), do: :erlang.nif_error(:undef)
@@ -278,10 +278,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_null(stmt, integer) :: :ok
   def bind_null(stmt, index) do
-    case bind_null_nif(stmt, index) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(bind_null_nif(stmt, index))
   end
 
   defp bind_null_nif(_stmt, _index), do: :erlang.nif_error(:undef)
@@ -300,7 +297,9 @@ defmodule SQLiteNIF do
 
   """
   @spec reset(stmt) :: :ok
-  def reset(_stmt), do: :erlang.nif_error(:undef)
+  def reset(stmt), do: unwrap(reset_nif(stmt))
+
+  defp reset_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Releases resources associated with a prepared statement.
@@ -312,7 +311,9 @@ defmodule SQLiteNIF do
 
   """
   @spec finalize(stmt) :: :ok
-  def finalize(_stmt), do: :erlang.nif_error(:undef)
+  def finalize(stmt), do: unwrap(finalize_nif(stmt))
+
+  defp finalize_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Executes a prepared statement once.
@@ -326,11 +327,7 @@ defmodule SQLiteNIF do
   """
   @spec step(stmt) :: {:row, row} | :done
   def step(stmt) do
-    case step_nif(stmt) do
-      row when is_list(row) -> {:row, row}
-      101 = _SQLITE_DONE -> :done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    step_result(step_nif(stmt))
   end
 
   defp step_nif(_stmt), do: :erlang.nif_error(:undef)
@@ -338,11 +335,7 @@ defmodule SQLiteNIF do
   @doc "Same as `step/1` but runs on a regular scheduler."
   @spec unsafe_step(stmt) :: {:row, row} | :done
   def unsafe_step(stmt) do
-    case unsafe_step_nif(stmt) do
-      row when is_list(row) -> {:row, row}
-      101 = _SQLITE_DONE -> :done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    step_result(unsafe_step_nif(stmt))
   end
 
   defp unsafe_step_nif(_stmt), do: :erlang.nif_error(:undef)
@@ -358,10 +351,7 @@ defmodule SQLiteNIF do
   """
   @spec step(stmt, non_neg_integer) :: {:rows | :done, [row]}
   def step(stmt, count) do
-    case dirty_io_step_nif(stmt, count) do
-      {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    rows_result(dirty_io_step_nif(stmt, count))
   end
 
   defp dirty_io_step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
@@ -369,10 +359,7 @@ defmodule SQLiteNIF do
   @doc "Same as `step/2` but runs on a regular scheduler."
   @spec unsafe_step(stmt, non_neg_integer) :: {:rows | :done, [row]}
   def unsafe_step(stmt, count) do
-    case step_nif(stmt, count) do
-      {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    rows_result(step_nif(stmt, count))
   end
 
   defp step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
@@ -410,16 +397,18 @@ defmodule SQLiteNIF do
   """
   @spec fetch_all(stmt) :: [row]
   def fetch_all(stmt) do
-    case dirty_io_fetch_all_nif(stmt) do
-      rows when is_list(rows) -> :lists.reverse(rows)
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    :lists.reverse(unwrap(dirty_io_fetch_all_nif(stmt)))
   end
 
   defp dirty_io_fetch_all_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Bulk-inserts rows into a prepared statement. Must be called inside a transaction.
+
+  Use a statement without `RETURNING`. Supply one type and one value per
+  parameter. Each value must match its type or be `nil`. Invalid input
+  raises `ArgumentError` before any rows are inserted.
+  If SQLite rejects a row, roll back the transaction to undo earlier inserts.
 
       iex> db = SQLiteNIF.open(":memory:", [:readwrite])
       iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
@@ -439,22 +428,21 @@ defmodule SQLiteNIF do
   """
   @spec insert_all(stmt, [:integer | :float | :text | :blob], [row]) :: :done
   def insert_all(stmt, types, rows) do
-    case dirty_io_insert_all_nif(stmt, process_types(types), rows) do
-      :done = done -> done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(dirty_io_insert_all_nif(stmt, process_types(types, <<>>), rows))
   end
 
-  defp process_types([type | types]) do
-    [process_type(type) | process_types(types)]
+  defp process_types([type | types], encoded) do
+    process_types(types, <<encoded::binary, process_type(type)>>)
   end
 
-  defp process_types([] = done), do: done
+  defp process_types([], encoded), do: encoded
+  defp process_types(_, _), do: raise(ArgumentError, "expected a list of parameter types")
 
   defp process_type(:integer), do: 1
   defp process_type(:float), do: 2
   defp process_type(:text), do: 3
   defp process_type(:blob), do: 4
+  defp process_type(_), do: raise(ArgumentError, "expected :integer, :float, :text or :blob")
 
   defp dirty_io_insert_all_nif(_stmt, _types, _rows), do: :erlang.nif_error(:undef)
 
@@ -498,16 +486,16 @@ defmodule SQLiteNIF do
   """
   @spec clear_bindings(stmt) :: :ok
   def clear_bindings(stmt) do
-    case clear_bindings_nif(stmt) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    unwrap(clear_bindings_nif(stmt))
   end
 
   defp clear_bindings_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Enables or disables extension loading.
+
+  Keep this disabled when running untrusted SQL. Enabling it lets SQL
+  load native code into the VM.
 
       iex> db = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.enable_load_extension(db, true)
@@ -517,10 +505,7 @@ defmodule SQLiteNIF do
   """
   @spec enable_load_extension(db, boolean) :: :ok
   def enable_load_extension(db, onoff) do
-    case enable_load_extension_nif(db, onoff) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    unwrap(enable_load_extension_nif(db, onoff))
   end
 
   defp enable_load_extension_nif(_db, _onoff), do: :erlang.nif_error(:undef)
@@ -645,19 +630,19 @@ defmodule SQLiteNIF do
   """
   @spec exec(db, String.t()) :: :ok
   def exec(db, sql) do
-    case exec_nif(db, c_str(sql)) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    unwrap(exec_nif(db, c_str(sql)))
   end
 
   defp exec_nif(_db, _sql), do: :erlang.nif_error(:undef)
 
-  @spec errstr(integer) :: String.t()
-  defp errstr(_rc), do: :erlang.nif_error(:undef)
+  defp step_result(row) when is_list(row), do: {:row, row}
+  defp step_result(result), do: unwrap(result)
 
-  @spec errmsg(db | stmt) :: String.t() | nil
-  defp errmsg(_db_or_stmt), do: :erlang.nif_error(:undef)
+  defp rows_result({tag, rows}), do: {tag, :lists.reverse(rows)}
+  defp rows_result(error), do: unwrap(error)
+
+  defp unwrap({:error, code, message}), do: raise(Error, code: code, message: message)
+  defp unwrap(result), do: result
 
   @compile inline: [c_str: 1]
   defp c_str(b) when is_binary(b), do: [b, 0]
