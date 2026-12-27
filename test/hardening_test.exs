@@ -138,27 +138,86 @@ defmodule SQLiteNIF.HardeningTest do
     assert :ok = SQLiteNIF.close(db)
   end
 
-  test "the next caller cleans up an abandoned cursor", %{db: db} do
-    SQLiteNIF.exec(db, "create table items(n); insert into items values (1), (2)")
+  describe "abandoned cursors" do
+    @describetag :tmp_dir
+    @sqlite_busy 5
+    @sqlite_locked 6
 
-    {pid, monitor} =
-      spawn_monitor(fn ->
+    setup %{tmp_dir: dir} do
+      path = Path.join(dir, "cursor.db")
+      reader = SQLiteNIF.open(path, [:readwrite, :create, :nomutex])
+      writer = SQLiteNIF.open(path, [:readwrite])
+      SQLiteNIF.exec(reader, "create table items(n); insert into items values (1), (2)")
+      %{reader: reader, writer: writer}
+    end
+
+    test "regular calls leave cleanup to a dirty call", %{reader: reader, writer: writer} do
+      stmt = SQLiteNIF.prepare(reader, "select ?")
+      cursor = hold_cursor(reader)
+      release_cursor(cursor)
+
+      assert :ok = SQLiteNIF.bind_integer(stmt, 1, 1)
+      assert 2 == SQLiteNIF.changes(reader)
+      assert_read_lock(writer)
+
+      assert :ok = exec_after_gc(reader, "drop table items", @sqlite_locked, 100)
+      assert :ok = SQLiteNIF.exec(writer, "begin exclusive")
+      assert :ok = SQLiteNIF.close(writer)
+    end
+
+    test "a closed handle releases its read lock when the last cursor is collected", %{
+      reader: reader,
+      writer: writer
+    } do
+      cursor = hold_cursor(reader)
+      assert :ok = SQLiteNIF.close(reader)
+      assert_read_lock(writer)
+
+      release_cursor(cursor)
+      assert :ok = exec_after_gc(writer, "begin exclusive", @sqlite_busy, 100)
+      assert_raise ArgumentError, fn -> SQLiteNIF.changes(reader) end
+      assert :ok = SQLiteNIF.close(writer)
+    end
+
+    defp assert_read_lock(writer) do
+      error = assert_raise SQLiteNIF.Error, fn -> SQLiteNIF.exec(writer, "begin exclusive") end
+      assert error.code == @sqlite_busy
+    end
+  end
+
+  defp hold_cursor(db) do
+    parent = self()
+
+    task =
+      Task.async(fn ->
         stmt = SQLiteNIF.prepare(db, "select n from items")
         {:row, [1]} = SQLiteNIF.step(stmt)
+        send(parent, :ready)
+
+        receive do
+          :release -> is_reference(stmt)
+        after
+          5000 -> :timeout
+        end
       end)
 
-    assert_receive {:DOWN, ^monitor, :process, ^pid, :normal}
-    assert :ok = drop_after_gc(db, 100)
+    assert_receive :ready, 1000
+    task
+  end
+
+  defp release_cursor(task) do
+    send(task.pid, :release)
+    assert true == Task.await(task)
   end
 
   # The resource destructor may run after the process exits.
-  defp drop_after_gc(db, attempts) do
-    SQLiteNIF.exec(db, "drop table items")
+  defp exec_after_gc(db, sql, code, attempts) do
+    SQLiteNIF.exec(db, sql)
   rescue
     error in SQLiteNIF.Error ->
-      if error.code == 6 and attempts > 0 do
+      if error.code == code and attempts > 0 do
         Process.sleep(5)
-        drop_after_gc(db, attempts - 1)
+        exec_after_gc(db, sql, code, attempts - 1)
       else
         reraise error, __STACKTRACE__
       end

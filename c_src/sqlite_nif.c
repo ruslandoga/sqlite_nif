@@ -13,6 +13,7 @@ static ERL_NIF_TERM am_error;
 static ERL_NIF_TERM am_done;
 static ERL_NIF_TERM am_rows;
 
+static ErlNifResourceType *connection_t;
 static ErlNifResourceType *db_t;
 static ErlNifResourceType *stmt_t;
 
@@ -23,6 +24,13 @@ typedef struct
     sqlite3 *sqlite;
     _Atomic(sqlite_nif_stmt *) pending;
 } sqlite_nif;
+
+// The public handle releases its connection on close. Live statements
+// retain the connection independently, even if the closed handle survives.
+typedef struct
+{
+    sqlite_nif *db;
+} db_resource;
 
 struct sqlite_nif_stmt
 {
@@ -37,13 +45,10 @@ typedef struct
 } stmt_resource;
 
 // Callers provide exclusive access. GC can run on another scheduler, so it
-// hands abandoned statements to the next caller instead of entering SQLite.
+// hands abandoned statements to the next dirty call or connection teardown.
 static void
 finalize_pending(sqlite_nif *db)
 {
-    if (!atomic_load(&db->pending))
-        return;
-
     sqlite_nif_stmt *stmt = atomic_exchange(&db->pending, NULL);
     while (stmt)
     {
@@ -55,12 +60,27 @@ finalize_pending(sqlite_nif *db)
 }
 
 static void
-db_type_destructor(ErlNifEnv *env, void *arg)
+finalize_pending_if_dirty(sqlite_nif *db)
+{
+    if (atomic_load(&db->pending) && enif_thread_type() != ERL_NIF_THR_NORMAL_SCHEDULER)
+        finalize_pending(db);
+}
+
+static void
+connection_destructor(ErlNifEnv *env, void *arg)
 {
     sqlite_nif *db = arg;
     finalize_pending(db);
     if (db->sqlite)
         sqlite3_close_v2(db->sqlite);
+}
+
+static void
+db_type_destructor(ErlNifEnv *env, void *arg)
+{
+    db_resource *resource = arg;
+    if (resource->db)
+        enif_release_resource(resource->db);
 }
 
 static void
@@ -81,11 +101,11 @@ stmt_type_destructor(ErlNifEnv *env, void *arg)
 static sqlite_nif *
 get_db(ErlNifEnv *env, ERL_NIF_TERM term)
 {
-    sqlite_nif *db;
-    if (!enif_get_resource(env, term, db_t, (void **)&db) || !db->sqlite)
+    db_resource *resource;
+    if (!enif_get_resource(env, term, db_t, (void **)&resource) || !resource->db)
         return NULL;
-    finalize_pending(db);
-    return db;
+    finalize_pending_if_dirty(resource->db);
+    return resource->db;
 }
 
 static sqlite_nif_stmt *
@@ -98,7 +118,7 @@ get_stmt(ErlNifEnv *env, ERL_NIF_TERM term)
     sqlite_nif_stmt *stmt = resource->stmt;
     if (!stmt || !stmt->db->sqlite)
         return NULL;
-    finalize_pending(stmt->db);
+    finalize_pending_if_dirty(stmt->db);
     return stmt;
 }
 
@@ -113,6 +133,10 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     am_error = enif_make_atom(env, "error");
     am_done = enif_make_atom(env, "done");
     am_rows = enif_make_atom(env, "rows");
+
+    connection_t = enif_open_resource_type(env, "sqlite_nif", "connection", connection_destructor, ERL_NIF_RT_CREATE, NULL);
+    if (!connection_t)
+        return -1;
 
     db_t = enif_open_resource_type(env, "sqlite_nif", "db", db_type_destructor, ERL_NIF_RT_CREATE, NULL);
     if (!db_t)
@@ -181,30 +205,51 @@ sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!get_string(env, argv[0], &path) || !enif_get_int(env, argv[1], &flags))
         return enif_make_badarg(env);
 
-    sqlite_nif *db = enif_alloc_resource(db_t, sizeof(*db));
+    sqlite_nif *db = enif_alloc_resource(connection_t, sizeof(*db));
     if (!db)
         return enif_raise_exception(env, am_system_error);
 
     db->sqlite = NULL;
     atomic_init(&db->pending, NULL);
     int rc = sqlite3_open_v2((const char *)path.data, &db->sqlite, flags, NULL);
-    ERL_NIF_TERM result = rc == SQLITE_OK ? enif_make_resource(env, db) : sqlite_result(env, db->sqlite, rc);
-    enif_release_resource(db);
+    if (rc != SQLITE_OK)
+    {
+        ERL_NIF_TERM error = sqlite_result(env, db->sqlite, rc);
+        enif_release_resource(db);
+        return error;
+    }
+
+    db_resource *resource = enif_alloc_resource(db_t, sizeof(*resource));
+    if (!resource)
+    {
+        enif_release_resource(db);
+        return enif_raise_exception(env, am_system_error);
+    }
+
+    resource->db = db;
+    ERL_NIF_TERM result = enif_make_resource(env, resource);
+    enif_release_resource(resource);
     return result;
 }
 
 static ERL_NIF_TERM
 sqlite_nif_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    db_resource *resource;
+    if (!enif_get_resource(env, argv[0], db_t, (void **)&resource))
         return enif_make_badarg(env);
+
+    sqlite_nif *db = resource->db;
+    if (!db)
+        return am_ok;
 
     finalize_pending(db);
     int rc = sqlite3_close_v2(db->sqlite);
     if (rc != SQLITE_OK)
         return sqlite_result(env, db->sqlite, rc);
     db->sqlite = NULL;
+    resource->db = NULL;
+    enif_release_resource(db);
     return am_ok;
 }
 
@@ -212,11 +257,11 @@ static ERL_NIF_TERM
 sqlite_nif_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     // Interrupt may overlap a running query, so it must not drain the queue.
-    sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db) || !db->sqlite)
+    db_resource *resource;
+    if (!enif_get_resource(env, argv[0], db_t, (void **)&resource) || !resource->db)
         return enif_make_badarg(env);
 
-    sqlite3_interrupt(db->sqlite);
+    sqlite3_interrupt(resource->db->sqlite);
     return am_ok;
 }
 
