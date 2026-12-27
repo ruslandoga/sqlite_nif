@@ -94,22 +94,46 @@ defmodule SQLiteNIFTest do
     end
   end
 
+  property "named parameters get one binding per distinct name in order of first use" do
+    db = SQLiteNIF.open(":memory:", [:readonly])
+    name = member_of(~w(:x :y @x $x))
+
+    check all(names <- list_of(name, min_length: 1, max_length: 16)) do
+      stmt = SQLiteNIF.prepare(db, "select " <> Enum.join(names, ", "))
+      parameters = Enum.uniq(names)
+
+      assert SQLiteNIF.bind_parameter_count(stmt) == length(parameters)
+
+      for {name, index} <- Enum.with_index(parameters, 1) do
+        assert SQLiteNIF.bind_parameter_index(stmt, name) == index
+        assert SQLiteNIF.bind_parameter_name(stmt, index) == name
+        assert :ok = SQLiteNIF.bind_text(stmt, index, name)
+      end
+
+      assert [^names] = SQLiteNIF.fetch_all(stmt)
+      assert :ok = SQLiteNIF.finalize(stmt)
+    end
+  end
+
   describe "bind and fetch_all" do
     setup do
       db = SQLiteNIF.open(":memory:", [:readonly])
-      stmt = SQLiteNIF.prepare(db, "select ?, ?, ?, ?, ?")
+      stmt = SQLiteNIF.prepare(db, "select ?, ?, ?, ?, ?, typeof(?3), typeof(?4)")
       {:ok, db: db, stmt: stmt}
     end
 
-    property "integer, float, text, blob, and null", %{stmt: stmt} do
-      check all(integer <- integer(), float <- float(), binary <- binary()) do
-        SQLiteNIF.bind_integer(stmt, 1, integer)
-        SQLiteNIF.bind_float(stmt, 2, float)
-        SQLiteNIF.bind_text(stmt, 3, binary)
-        SQLiteNIF.bind_blob(stmt, 4, binary)
-        SQLiteNIF.bind_null(stmt, 5)
+    property "preserves bound values and distinguishes text from blobs", %{stmt: stmt} do
+      row = sqlite_row([sqlite_integer(), float(), one_of([string(:utf8), binary()]), binary()])
 
-        assert [[^integer, ^float, ^binary, ^binary, nil]] = SQLiteNIF.fetch_all(stmt)
+      check all([integer, float, text, blob] <- row) do
+        assert :ok = SQLiteNIF.bind_integer(stmt, 1, integer)
+        assert :ok = SQLiteNIF.bind_float(stmt, 2, float)
+        assert :ok = SQLiteNIF.bind_text(stmt, 3, text)
+        assert :ok = SQLiteNIF.bind_blob(stmt, 4, blob)
+        assert :ok = SQLiteNIF.bind_integer(stmt, 5, integer)
+        assert :ok = SQLiteNIF.bind_null(stmt, 5)
+
+        assert [[^integer, ^float, ^text, ^blob, nil, "text", "blob"]] = SQLiteNIF.fetch_all(stmt)
       end
     end
   end
@@ -140,7 +164,7 @@ defmodule SQLiteNIFTest do
     end
   end
 
-  describe "step/3" do
+  describe "step/2" do
     setup do
       db = SQLiteNIF.open(":memory:", [:readonly])
 
@@ -165,6 +189,19 @@ defmodule SQLiteNIFTest do
 
       assert {:done, rows} = SQLiteNIF.step(stmt, 100 + 1)
       assert length(rows) == 100
+    end
+
+    property "step and unsafe_step share a cursor that resets on completion", %{stmt: stmt} do
+      rows = Enum.map(1..100, &[&1])
+
+      check all(count <- one_of([integer(0..100), member_of([0, 100])])) do
+        {first, rest} = Enum.split(rows, count)
+
+        assert :ok = SQLiteNIF.reset(stmt)
+        assert {:rows, ^first} = SQLiteNIF.step(stmt, count)
+        assert {:done, ^rest} = SQLiteNIF.unsafe_step(stmt, length(rest) + 1)
+        assert SQLiteNIF.fetch_all(stmt) == rows
+      end
     end
   end
 
@@ -206,7 +243,7 @@ defmodule SQLiteNIFTest do
     end
   end
 
-  describe "insert_all/4" do
+  describe "insert_all/3" do
     setup do
       db = SQLiteNIF.open(":memory:", [:readwrite])
       SQLiteNIF.exec(db, "create table test(i integer, f real, txt text, bin blob) strict")
@@ -236,6 +273,41 @@ defmodule SQLiteNIFTest do
                [4, nil, nil, nil, nil]
              ]
     end
+
+    property "round-trips batches of nullable rows in insertion order", %{db: db} do
+      insert = SQLiteNIF.prepare(db, "insert into test(i, f, txt, bin) values(?, ?, ?, ?)")
+      select = SQLiteNIF.prepare(db, "select * from test order by rowid")
+      types = [:integer, :float, :text, :blob]
+
+      row =
+        sqlite_row([
+          nullable(sqlite_integer()),
+          nullable(float()),
+          nullable(string(:utf8)),
+          nullable(binary())
+        ])
+
+      check all(rows <- list_of(row, max_length: 20)) do
+        SQLiteNIF.exec(db, "begin immediate")
+
+        try do
+          assert :done = SQLiteNIF.insert_all(insert, types, rows)
+          assert SQLiteNIF.fetch_all(select) === rows
+        after
+          SQLiteNIF.exec(db, "rollback")
+        end
+      end
+    end
+  end
+
+  defp sqlite_row(columns) do
+    # Keep value generation bounded when running more than 100 cases.
+    scale(fixed_list(columns), &min(&1, 100))
+  end
+
+  defp sqlite_integer do
+    range = -0x8000_0000_0000_0000..0x7FFF_FFFF_FFFF_FFFF
+    one_of([integer(), integer(range), member_of([range.first, range.last])])
   end
 
   defp prepare_fetch_all(db, sql) do
