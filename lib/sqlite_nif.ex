@@ -1,19 +1,5 @@
 defmodule SQLiteNIF do
-  @moduledoc """
-  SQLite bindings for Elixir.
-
-  Calls on the same connection run one at a time, including calls on its
-  statements. `interrupt/1` can run while another call is in progress.
-  Coordinate access across calls when sharing a transaction or a statement
-  between processes.
-
-  Closing a connection invalidates its statements. You can still finalize
-  them. Repeated calls to `close/1` and `finalize/1` return `:ok`. Other
-  uses of a closed connection or finalized statement raise `ArgumentError`.
-
-  Paths, SQL and parameter names cannot contain a zero byte. Bound text
-  and blobs can contain any byte.
-  """
+  @moduledoc "SQLite bindings for Elixir"
 
   @type db :: reference
   @type stmt :: reference
@@ -71,12 +57,7 @@ defmodule SQLiteNIF do
   defp bor_open_flags([] = _done, result), do: result
 
   @doc """
-  Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html).
-
-  SQLite defensive mode is on. For example, SQL cannot disable journaling
-  or directly change the schema version. Schema objects such as views and
-  triggers can only use functions and virtual tables that SQLite considers
-  safe (`trusted_schema` defaults to off).
+  Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html)
 
       iex> _writer = SQLiteNIF.open("test.db", [:readwrite, :create, :wal, :exrescode])
       iex> _reader = SQLiteNIF.open("test.db", [:readonly, :exrescode])
@@ -132,9 +113,7 @@ defmodule SQLiteNIF do
   defp bor_prepare_flags([] = _done, result), do: result
 
   @doc """
-  Prepares the first statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html).
-
-  Raises `ArgumentError` if the SQL contains no statement.
+  Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html)
 
       iex> db = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
@@ -405,11 +384,6 @@ defmodule SQLiteNIF do
   @doc """
   Bulk-inserts rows into a prepared statement. Must be called inside a transaction.
 
-  Use a statement without `RETURNING`. Supply one type and one value per
-  parameter. Each value must match its type or be `nil`. Invalid input
-  raises `ArgumentError` before any rows are inserted.
-  If SQLite rejects a row, roll back the transaction to undo earlier inserts.
-
       iex> db = SQLiteNIF.open(":memory:", [:readwrite])
       iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
       iex> insert = SQLiteNIF.prepare(db, "INSERT INTO users (name) VALUES (?)")
@@ -493,9 +467,6 @@ defmodule SQLiteNIF do
 
   @doc """
   Enables or disables extension loading.
-
-  Keep this disabled when running untrusted SQL. Enabling it lets SQL
-  load native code into the VM.
 
       iex> db = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.enable_load_extension(db, true)
