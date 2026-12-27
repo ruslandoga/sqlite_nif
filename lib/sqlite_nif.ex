@@ -68,7 +68,7 @@ defmodule SQLiteNIF do
   def open(path, flags) do
     flags = bor_open_flags(flags, 0)
 
-    unwrap(dirty_io_open_nif(c_str(path), flags))
+    unwrap_error(dirty_io_open_nif(c_str(path), flags))
   end
 
   defp dirty_io_open_nif(_path, _flags), do: :erlang.nif_error(:undef)
@@ -83,7 +83,7 @@ defmodule SQLiteNIF do
   """
   @spec close(db) :: :ok
   def close(db) do
-    unwrap(dirty_io_close_nif(db))
+    unwrap_error(dirty_io_close_nif(db))
   end
 
   defp dirty_io_close_nif(_db), do: :erlang.nif_error(:undef)
@@ -127,7 +127,7 @@ defmodule SQLiteNIF do
   def prepare(db, sql, flags) do
     flags = bor_prepare_flags(flags, 0)
 
-    unwrap(prepare_nif(db, sql, flags))
+    unwrap_error(prepare_nif(db, sql, flags))
   end
 
   defp prepare_nif(_db, _sql, _flags), do: :erlang.nif_error(:undef)
@@ -193,7 +193,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_text(stmt, integer, String.t()) :: :ok
   def bind_text(stmt, index, text) do
-    unwrap(bind_text_nif(stmt, index, text))
+    unwrap_error(bind_text_nif(stmt, index, text))
   end
 
   defp bind_text_nif(_stmt, _index, _text), do: :erlang.nif_error(:undef)
@@ -209,7 +209,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_blob(stmt, integer, binary) :: :ok
   def bind_blob(stmt, index, blob) do
-    unwrap(bind_blob_nif(stmt, index, blob))
+    unwrap_error(bind_blob_nif(stmt, index, blob))
   end
 
   defp bind_blob_nif(_stmt, _index, _blob), do: :erlang.nif_error(:undef)
@@ -225,7 +225,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_integer(stmt, integer, integer) :: :ok
   def bind_integer(stmt, index, integer) do
-    unwrap(bind_integer_nif(stmt, index, integer))
+    unwrap_error(bind_integer_nif(stmt, index, integer))
   end
 
   defp bind_integer_nif(_stmt, _index, _integer), do: :erlang.nif_error(:undef)
@@ -241,7 +241,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_float(stmt, integer, float) :: :ok
   def bind_float(stmt, index, float) do
-    unwrap(bind_float_nif(stmt, index, float))
+    unwrap_error(bind_float_nif(stmt, index, float))
   end
 
   defp bind_float_nif(_stmt, _index, _float), do: :erlang.nif_error(:undef)
@@ -257,7 +257,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_null(stmt, integer) :: :ok
   def bind_null(stmt, index) do
-    unwrap(bind_null_nif(stmt, index))
+    unwrap_error(bind_null_nif(stmt, index))
   end
 
   defp bind_null_nif(_stmt, _index), do: :erlang.nif_error(:undef)
@@ -276,7 +276,7 @@ defmodule SQLiteNIF do
 
   """
   @spec reset(stmt) :: :ok
-  def reset(stmt), do: unwrap(reset_nif(stmt))
+  def reset(stmt), do: unwrap_error(reset_nif(stmt))
 
   defp reset_nif(_stmt), do: :erlang.nif_error(:undef)
 
@@ -290,7 +290,7 @@ defmodule SQLiteNIF do
 
   """
   @spec finalize(stmt) :: :ok
-  def finalize(stmt), do: unwrap(finalize_nif(stmt))
+  def finalize(stmt), do: unwrap_error(finalize_nif(stmt))
 
   defp finalize_nif(_stmt), do: :erlang.nif_error(:undef)
 
@@ -376,7 +376,7 @@ defmodule SQLiteNIF do
   """
   @spec fetch_all(stmt) :: [row]
   def fetch_all(stmt) do
-    :lists.reverse(unwrap(dirty_io_fetch_all_nif(stmt)))
+    :lists.reverse(unwrap_error(dirty_io_fetch_all_nif(stmt)))
   end
 
   defp dirty_io_fetch_all_nif(_stmt), do: :erlang.nif_error(:undef)
@@ -402,7 +402,7 @@ defmodule SQLiteNIF do
   """
   @spec insert_all(stmt, [:integer | :float | :text | :blob], [row]) :: :done
   def insert_all(stmt, types, rows) do
-    unwrap(dirty_io_insert_all_nif(stmt, process_types(types, <<>>), rows))
+    unwrap_error(dirty_io_insert_all_nif(stmt, process_types(types, <<>>), rows))
   end
 
   defp process_types([type | types], encoded) do
@@ -460,7 +460,7 @@ defmodule SQLiteNIF do
   """
   @spec clear_bindings(stmt) :: :ok
   def clear_bindings(stmt) do
-    unwrap(clear_bindings_nif(stmt))
+    unwrap_error(clear_bindings_nif(stmt))
   end
 
   defp clear_bindings_nif(_stmt), do: :erlang.nif_error(:undef)
@@ -476,7 +476,7 @@ defmodule SQLiteNIF do
   """
   @spec enable_load_extension(db, boolean) :: :ok
   def enable_load_extension(db, onoff) do
-    unwrap(enable_load_extension_nif(db, onoff))
+    unwrap_error(enable_load_extension_nif(db, onoff))
   end
 
   defp enable_load_extension_nif(_db, _onoff), do: :erlang.nif_error(:undef)
@@ -601,19 +601,19 @@ defmodule SQLiteNIF do
   """
   @spec exec(db, String.t()) :: :ok
   def exec(db, sql) do
-    unwrap(exec_nif(db, c_str(sql)))
+    unwrap_error(exec_nif(db, c_str(sql)))
   end
 
   defp exec_nif(_db, _sql), do: :erlang.nif_error(:undef)
 
   defp step_result(row) when is_list(row), do: {:row, row}
-  defp step_result(result), do: unwrap(result)
+  defp step_result(result), do: unwrap_error(result)
 
   defp rows_result({tag, rows}), do: {tag, :lists.reverse(rows)}
-  defp rows_result(error), do: unwrap(error)
+  defp rows_result(error), do: unwrap_error(error)
 
-  defp unwrap({:error, code, message}), do: raise(Error, code: code, message: message)
-  defp unwrap(result), do: result
+  defp unwrap_error({:error, code, message}), do: raise(Error, code: code, message: message)
+  defp unwrap_error(result), do: result
 
   @compile inline: [c_str: 1]
   defp c_str(b) when is_binary(b), do: [b, 0]
