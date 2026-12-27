@@ -121,43 +121,46 @@ defmodule SQLiteNIF.HardeningTest do
     assert :ok = SQLiteNIF.finalize(stmt)
   end
 
-  test "concurrent calls on a shared statement each see a complete result", %{db: db} do
-    stmt =
-      SQLiteNIF.prepare(db, """
-      with recursive numbers(n) as (
-        values(1) union all select n+1 from numbers where n < 1000
-      ) select n from numbers
-      """)
+  test "callers can hand off exclusive access between processes", %{db: db} do
+    stmt = SQLiteNIF.prepare(db, "select ?")
 
-    expected = for n <- 1..1000, do: [n]
+    for value <- 1..10 do
+      task =
+        Task.async(fn ->
+          :ok = SQLiteNIF.bind_integer(stmt, 1, value)
+          SQLiteNIF.fetch_all(stmt)
+        end)
 
-    1..24
-    |> Task.async_stream(fn _ -> SQLiteNIF.fetch_all(stmt) end, max_concurrency: 8)
-    |> Enum.each(fn result -> assert {:ok, ^expected} = result end)
+      assert [[^value]] = Task.await(task)
+    end
+
+    assert :ok = SQLiteNIF.finalize(stmt)
+    assert :ok = SQLiteNIF.close(db)
   end
 
-  test "concurrent cleanup leaves shared handles closed", %{db: db} do
-    stmt = SQLiteNIF.prepare(db, "select 1 as value")
+  test "the next caller cleans up an abandoned cursor", %{db: db} do
+    SQLiteNIF.exec(db, "create table items(n); insert into items values (1), (2)")
 
-    readers =
-      for _ <- 1..8 do
-        Task.async(fn ->
-          try do
-            assert ["value"] = SQLiteNIF.column_names(stmt)
-            assert [[1]] = SQLiteNIF.fetch_all(stmt)
-            assert :ok = SQLiteNIF.interrupt(db)
-          rescue
-            ArgumentError -> :closed
-            error in SQLiteNIF.Error -> assert error.code == 9
-          end
-        end)
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        stmt = SQLiteNIF.prepare(db, "select n from items")
+        {:row, [1]} = SQLiteNIF.step(stmt)
+      end)
+
+    assert_receive {:DOWN, ^monitor, :process, ^pid, :normal}
+    assert :ok = drop_after_gc(db, 100)
+  end
+
+  # The resource destructor may run after the process exits.
+  defp drop_after_gc(db, attempts) do
+    SQLiteNIF.exec(db, "drop table items")
+  rescue
+    error in SQLiteNIF.Error ->
+      if error.code == 6 and attempts > 0 do
+        Process.sleep(5)
+        drop_after_gc(db, attempts - 1)
+      else
+        reraise error, __STACKTRACE__
       end
-
-    closers = for _ <- 1..4, do: Task.async(fn -> SQLiteNIF.close(db) end)
-    finalizers = for _ <- 1..4, do: Task.async(fn -> SQLiteNIF.finalize(stmt) end)
-    assert Enum.all?(Task.await_many(closers ++ finalizers), &(&1 == :ok))
-    Task.await_many(readers)
-    assert_raise ArgumentError, fn -> SQLiteNIF.step(stmt) end
-    assert_raise ArgumentError, fn -> SQLiteNIF.interrupt(db) end
   end
 end

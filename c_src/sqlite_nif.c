@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <erl_nif.h>
 #include <sqlite3.h>
@@ -15,131 +16,91 @@ static ERL_NIF_TERM am_rows;
 static ErlNifResourceType *db_t;
 static ErlNifResourceType *stmt_t;
 
-typedef struct pending_stmt
-{
-    sqlite3_stmt *sqlite;
-    struct pending_stmt *next;
-} pending_stmt;
+typedef struct sqlite_nif_stmt sqlite_nif_stmt;
 
 typedef struct
 {
     sqlite3 *sqlite;
-    ErlNifMutex *mutex;
-    ErlNifCond *idle;
-    int busy;
-    pending_stmt *pending;
+    _Atomic(sqlite_nif_stmt *) pending;
 } sqlite_nif;
 
-typedef struct
+struct sqlite_nif_stmt
 {
     sqlite3_stmt *sqlite;
     sqlite_nif *db;
-} sqlite_nif_stmt;
+    sqlite_nif_stmt *next;
+};
 
-// One operation owns the connection until it has copied all SQLite data.
-// Keep the mutex free during SQLite calls so interrupt can run at any time.
-static int
-begin_call(sqlite_nif *db)
+typedef struct
 {
-    enif_mutex_lock(db->mutex);
-    while (db->busy)
-    {
-        if (enif_thread_type() != ERL_NIF_THR_DIRTY_IO_SCHEDULER)
-        {
-            enif_mutex_unlock(db->mutex);
-            return 0;
-        }
-        enif_cond_wait(db->idle, db->mutex);
-    }
-    db->busy = 1;
-    enif_mutex_unlock(db->mutex);
-    return 1;
-}
+    sqlite_nif_stmt *stmt;
+} stmt_resource;
 
+// Callers provide exclusive access. GC can run on another scheduler, so it
+// hands abandoned statements to the next caller instead of entering SQLite.
 static void
-end_call(sqlite_nif *db)
+finalize_pending(sqlite_nif *db)
 {
-    enif_mutex_lock(db->mutex);
-    while (db->pending)
+    if (!atomic_load(&db->pending))
+        return;
+
+    sqlite_nif_stmt *stmt = atomic_exchange(&db->pending, NULL);
+    while (stmt)
     {
-        pending_stmt *item = db->pending;
-        db->pending = item->next;
-        enif_mutex_unlock(db->mutex);
-        sqlite3_finalize(item->sqlite);
-        enif_free(item);
-        enif_mutex_lock(db->mutex);
+        sqlite_nif_stmt *next = stmt->next;
+        sqlite3_finalize(stmt->sqlite);
+        enif_free(stmt);
+        stmt = next;
     }
-    db->busy = 0;
-    enif_cond_signal(db->idle);
-    enif_mutex_unlock(db->mutex);
 }
 
 static void
 db_type_destructor(ErlNifEnv *env, void *arg)
 {
     sqlite_nif *db = arg;
+    finalize_pending(db);
     if (db->sqlite)
         sqlite3_close_v2(db->sqlite);
-    if (db->idle)
-        enif_cond_destroy(db->idle);
-    if (db->mutex)
-        enif_mutex_destroy(db->mutex);
 }
 
 static void
 stmt_type_destructor(ErlNifEnv *env, void *arg)
 {
-    sqlite_nif_stmt *stmt = arg;
+    stmt_resource *resource = arg;
+    sqlite_nif_stmt *stmt = resource->stmt;
+    if (!stmt)
+        return;
+
     sqlite_nif *db = stmt->db;
-    if (stmt->sqlite)
-    {
-        // GC cannot reschedule a destructor. Hand cleanup to the active
-        // caller instead of blocking a scheduler behind a long query.
-        enif_mutex_lock(db->mutex);
-        pending_stmt *item = db->busy ? enif_alloc(sizeof(*item)) : NULL;
-        if (item)
-        {
-            item->sqlite = stmt->sqlite;
-            item->next = db->pending;
-            db->pending = item;
-            enif_mutex_unlock(db->mutex);
-        }
-        else
-        {
-            // If allocation failed, wait for exclusive access as a last resort.
-            while (db->busy)
-                enif_cond_wait(db->idle, db->mutex);
-            db->busy = 1;
-            enif_mutex_unlock(db->mutex);
-            sqlite3_finalize(stmt->sqlite);
-            end_call(db);
-        }
-    }
+    stmt->next = atomic_load(&db->pending);
+    while (!atomic_compare_exchange_weak(&db->pending, &stmt->next, stmt))
+        continue;
     enif_release_resource(db);
 }
 
-// A statement keeps its connection alive, even after explicit finalize.
-// Check both handles only after acquiring the connection. The wrapper
-// releases it on every return path, including bad arguments and errors.
-#define LOCKED_NIF(name, type, arg, owner, valid)                                      \
-    static ERL_NIF_TERM name##_locked(ErlNifEnv *, type *, const ERL_NIF_TERM[]);       \
-    static ERL_NIF_TERM name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])       \
-    {                                                                                  \
-        type *arg;                                                                     \
-        if (!enif_get_resource(env, argv[0], arg##_t, (void **)&arg))                   \
-            return enif_make_badarg(env);                                              \
-        if (!begin_call(owner))                                                        \
-            return enif_schedule_nif(env, #name, ERL_NIF_DIRTY_JOB_IO_BOUND,           \
-                                     name, argc, argv);                                \
-        ERL_NIF_TERM result = (valid) ? name##_locked(env, arg, argv)                  \
-                                      : enif_make_badarg(env);                         \
-        end_call(owner);                                                               \
-        return result;                                                                 \
-    }                                                                                  \
-    static ERL_NIF_TERM name##_locked(ErlNifEnv *env, type *arg, const ERL_NIF_TERM argv[])
+static sqlite_nif *
+get_db(ErlNifEnv *env, ERL_NIF_TERM term)
+{
+    sqlite_nif *db;
+    if (!enif_get_resource(env, term, db_t, (void **)&db) || !db->sqlite)
+        return NULL;
+    finalize_pending(db);
+    return db;
+}
 
-#define DB_NIF(name) LOCKED_NIF(name, sqlite_nif, db, db, db->sqlite)
-#define STMT_NIF(name) LOCKED_NIF(name, sqlite_nif_stmt, stmt, stmt->db, stmt->db->sqlite && stmt->sqlite)
+static sqlite_nif_stmt *
+get_stmt(ErlNifEnv *env, ERL_NIF_TERM term)
+{
+    stmt_resource *resource;
+    if (!enif_get_resource(env, term, stmt_t, (void **)&resource))
+        return NULL;
+
+    sqlite_nif_stmt *stmt = resource->stmt;
+    if (!stmt || !stmt->db->sqlite)
+        return NULL;
+    finalize_pending(stmt->db);
+    return stmt;
+}
 
 static int
 on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
@@ -224,54 +185,48 @@ sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!db)
         return enif_raise_exception(env, am_system_error);
 
-    *db = (sqlite_nif){.mutex = enif_mutex_create("sqlite_nif"), .idle = enif_cond_create("sqlite_nif_idle")};
-    if (!db->mutex || !db->idle)
-    {
-        enif_release_resource(db);
-        return enif_raise_exception(env, am_system_error);
-    }
-
+    db->sqlite = NULL;
+    atomic_init(&db->pending, NULL);
     int rc = sqlite3_open_v2((const char *)path.data, &db->sqlite, flags, NULL);
     ERL_NIF_TERM result = rc == SQLITE_OK ? enif_make_resource(env, db) : sqlite_result(env, db->sqlite, rc);
     enif_release_resource(db);
     return result;
 }
 
-LOCKED_NIF(sqlite_nif_close, sqlite_nif, db, db, 1)
+static ERL_NIF_TERM
+sqlite_nif_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    // Detach before closing so a concurrent interrupt cannot use a freed handle.
-    enif_mutex_lock(db->mutex);
-    sqlite3 *sqlite = db->sqlite;
-    db->sqlite = NULL;
-    enif_mutex_unlock(db->mutex);
-    int rc = sqlite3_close_v2(sqlite);
+    sqlite_nif *db;
+    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+        return enif_make_badarg(env);
+
+    finalize_pending(db);
+    int rc = sqlite3_close_v2(db->sqlite);
     if (rc != SQLITE_OK)
-    {
-        enif_mutex_lock(db->mutex);
-        db->sqlite = sqlite;
-        enif_mutex_unlock(db->mutex);
-        return sqlite_result(env, sqlite, rc);
-    }
+        return sqlite_result(env, db->sqlite, rc);
+    db->sqlite = NULL;
     return am_ok;
 }
 
 static ERL_NIF_TERM
 sqlite_nif_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    // Interrupt may overlap a running query, so it must not drain the queue.
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!enif_get_resource(env, argv[0], db_t, (void **)&db) || !db->sqlite)
         return enif_make_badarg(env);
 
-    enif_mutex_lock(db->mutex);
-    int open = db->sqlite != NULL;
-    if (open)
-        sqlite3_interrupt(db->sqlite);
-    enif_mutex_unlock(db->mutex);
-    return open ? am_ok : enif_make_badarg(env);
+    sqlite3_interrupt(db->sqlite);
+    return am_ok;
 }
 
-DB_NIF(sqlite_nif_prepare)
+static ERL_NIF_TERM
+sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     ErlNifBinary sql;
     unsigned int flags;
     if (!enif_inspect_binary(env, argv[1], &sql) || !sql.size || sql.size > INT_MAX ||
@@ -285,25 +240,48 @@ DB_NIF(sqlite_nif_prepare)
     if (!prepared) // Whitespace, comments, or empty statements.
         return enif_make_badarg(env);
 
-    sqlite_nif_stmt *stmt = enif_alloc_resource(stmt_t, sizeof(*stmt));
+    sqlite_nif_stmt *stmt = enif_alloc(sizeof(*stmt));
     if (!stmt)
     {
         sqlite3_finalize(prepared);
         return enif_raise_exception(env, am_system_error);
     }
 
+    stmt_resource *resource = enif_alloc_resource(stmt_t, sizeof(*resource));
+    if (!resource)
+    {
+        enif_free(stmt);
+        sqlite3_finalize(prepared);
+        return enif_raise_exception(env, am_system_error);
+    }
+
     enif_keep_resource(db);
     *stmt = (sqlite_nif_stmt){.sqlite = prepared, .db = db};
-    ERL_NIF_TERM result = enif_make_resource(env, stmt);
-    enif_release_resource(stmt);
+    resource->stmt = stmt;
+    ERL_NIF_TERM result = enif_make_resource(env, resource);
+    enif_release_resource(resource);
     return result;
 }
 
-LOCKED_NIF(sqlite_nif_finalize, sqlite_nif_stmt, stmt, stmt->db, 1)
+static ERL_NIF_TERM
+sqlite_nif_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    stmt_resource *resource;
+    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&resource))
+        return enif_make_badarg(env);
+
+    sqlite_nif_stmt *stmt = resource->stmt;
+    if (!stmt)
+        return am_ok;
+
+    sqlite_nif *db = stmt->db;
+    finalize_pending(db);
     int rc = sqlite3_finalize(stmt->sqlite);
-    stmt->sqlite = NULL;
-    return sqlite_result(env, stmt->db->sqlite, rc);
+    ERL_NIF_TERM result = sqlite_result(env, db->sqlite, rc);
+    resource->stmt = NULL;
+    enif_free(stmt);
+    enif_release_resource(db);
+    return result;
 }
 
 // With no statement, validate a value without changing the bindings.
@@ -349,8 +327,12 @@ bind_value(ErlNifEnv *env, sqlite3_stmt *stmt, int index, int type, ERL_NIF_TERM
 }
 
 static ERL_NIF_TERM
-bind_one(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ERL_NIF_TERM argv[], int type)
+bind_one(ErlNifEnv *env, const ERL_NIF_TERM argv[], int type)
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int index;
     if (!enif_get_int(env, argv[1], &index))
         return enif_make_badarg(env);
@@ -365,33 +347,43 @@ bind_one(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ERL_NIF_TERM argv[], int t
     return sqlite_result(env, stmt->db->sqlite, rc);
 }
 
-STMT_NIF(sqlite_nif_bind_text)
+static ERL_NIF_TERM
+sqlite_nif_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    return bind_one(env, stmt, argv, SQLITE_TEXT);
+    return bind_one(env, argv, SQLITE_TEXT);
 }
 
-STMT_NIF(sqlite_nif_bind_blob)
+static ERL_NIF_TERM
+sqlite_nif_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    return bind_one(env, stmt, argv, SQLITE_BLOB);
+    return bind_one(env, argv, SQLITE_BLOB);
 }
 
-STMT_NIF(sqlite_nif_bind_integer)
+static ERL_NIF_TERM
+sqlite_nif_bind_integer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    return bind_one(env, stmt, argv, SQLITE_INTEGER);
+    return bind_one(env, argv, SQLITE_INTEGER);
 }
 
-STMT_NIF(sqlite_nif_bind_float)
+static ERL_NIF_TERM
+sqlite_nif_bind_float(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    return bind_one(env, stmt, argv, SQLITE_FLOAT);
+    return bind_one(env, argv, SQLITE_FLOAT);
 }
 
-STMT_NIF(sqlite_nif_bind_null)
+static ERL_NIF_TERM
+sqlite_nif_bind_null(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
-    return bind_one(env, stmt, argv, SQLITE_NULL);
+    return bind_one(env, argv, SQLITE_NULL);
 }
 
-STMT_NIF(sqlite_nif_reset)
+static ERL_NIF_TERM
+sqlite_nif_reset(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     return sqlite_result(env, stmt->db->sqlite, sqlite3_reset(stmt->sqlite));
 }
 
@@ -439,8 +431,13 @@ make_row(ErlNifEnv *env, sqlite3_stmt *stmt)
     return row;
 }
 
-STMT_NIF(sqlite_nif_step)
+static ERL_NIF_TERM
+sqlite_nif_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int rc = sqlite3_step(stmt->sqlite);
     if (rc == SQLITE_ROW)
     {
@@ -482,16 +479,26 @@ fetch_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, int all, unsigned int steps)
     return enif_make_tuple2(env, am_rows, rows);
 }
 
-STMT_NIF(sqlite_nif_multi_step)
+static ERL_NIF_TERM
+sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     unsigned int steps;
     if (!enif_get_uint(env, argv[1], &steps))
         return enif_make_badarg(env);
     return fetch_rows(env, stmt, 0, steps);
 }
 
-STMT_NIF(sqlite_nif_fetch_all)
+static ERL_NIF_TERM
+sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     return fetch_rows(env, stmt, 1, 0);
 }
 
@@ -514,8 +521,13 @@ process_insert_row(ErlNifEnv *env, sqlite3_stmt *stmt, const ErlNifBinary *types
     return enif_is_empty_list(env, row) ? SQLITE_OK : SQLITE_MISMATCH;
 }
 
-STMT_NIF(sqlite_nif_insert_all)
+static ERL_NIF_TERM
+sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     ErlNifBinary types;
     if (!enif_inspect_binary(env, argv[1], &types) ||
         types.size != (size_t)sqlite3_bind_parameter_count(stmt->sqlite))
@@ -566,26 +578,46 @@ STMT_NIF(sqlite_nif_insert_all)
     return am_done;
 }
 
-DB_NIF(sqlite_nif_changes64)
+static ERL_NIF_TERM
+sqlite_nif_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     sqlite_int64 changes = sqlite3_changes64(db->sqlite);
     return enif_make_int64(env, changes);
 }
 
-DB_NIF(sqlite_nif_total_changes64)
+static ERL_NIF_TERM
+sqlite_nif_total_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     sqlite_int64 total_changes = sqlite3_total_changes64(db->sqlite);
     return enif_make_int64(env, total_changes);
 }
 
-STMT_NIF(sqlite_nif_clear_bindings)
+static ERL_NIF_TERM
+sqlite_nif_clear_bindings(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int rc = sqlite3_clear_bindings(stmt->sqlite);
     return sqlite_result(env, stmt->db->sqlite, rc);
 }
 
-DB_NIF(sqlite_nif_enable_load_extension)
+static ERL_NIF_TERM
+sqlite_nif_enable_load_extension(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     int rc;
     if (enif_is_identical(argv[1], am_true))
     {
@@ -603,28 +635,48 @@ DB_NIF(sqlite_nif_enable_load_extension)
     return sqlite_result(env, db->sqlite, rc);
 }
 
-STMT_NIF(sqlite_nif_sql)
+static ERL_NIF_TERM
+sqlite_nif_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     const char *sql = sqlite3_sql(stmt->sqlite);
     return make_string(env, sql);
 }
 
-STMT_NIF(sqlite_nif_expanded_sql)
+static ERL_NIF_TERM
+sqlite_nif_expanded_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     char *sql = sqlite3_expanded_sql(stmt->sqlite);
     ERL_NIF_TERM bin = make_string(env, sql);
     sqlite3_free(sql);
     return bin;
 }
 
-DB_NIF(sqlite_nif_get_autocommit)
+static ERL_NIF_TERM
+sqlite_nif_get_autocommit(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     int autocommit = sqlite3_get_autocommit(db->sqlite);
     return enif_make_int(env, autocommit);
 }
 
-DB_NIF(sqlite_nif_last_insert_rowid)
+static ERL_NIF_TERM
+sqlite_nif_last_insert_rowid(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     sqlite3_int64 last_insert_rowid = sqlite3_last_insert_rowid(db->sqlite);
     return enif_make_int64(env, last_insert_rowid);
 }
@@ -636,14 +688,24 @@ sqlite_nif_memory_used(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     return enif_make_int64(env, memory_used);
 }
 
-STMT_NIF(sqlite_nif_column_count)
+static ERL_NIF_TERM
+sqlite_nif_column_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int column_count = sqlite3_column_count(stmt->sqlite);
     return enif_make_int(env, column_count);
 }
 
-STMT_NIF(sqlite_nif_column_name)
+static ERL_NIF_TERM
+sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int idx;
     if (!enif_get_int(env, argv[1], &idx))
         return enif_make_badarg(env);
@@ -653,8 +715,13 @@ STMT_NIF(sqlite_nif_column_name)
     return make_string(env, sqlite3_column_name(stmt->sqlite, idx));
 }
 
-STMT_NIF(sqlite_nif_column_names)
+static ERL_NIF_TERM
+sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     ERL_NIF_TERM names = enif_make_list(env, 0);
     for (int i = sqlite3_column_count(stmt->sqlite) - 1; i >= 0; i--)
     {
@@ -666,14 +733,24 @@ STMT_NIF(sqlite_nif_column_names)
     return names;
 }
 
-STMT_NIF(sqlite_nif_bind_parameter_count)
+static ERL_NIF_TERM
+sqlite_nif_bind_parameter_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int bind_parameter_count = sqlite3_bind_parameter_count(stmt->sqlite);
     return enif_make_int(env, bind_parameter_count);
 }
 
-STMT_NIF(sqlite_nif_bind_parameter_index)
+static ERL_NIF_TERM
+sqlite_nif_bind_parameter_index(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     ErlNifBinary name;
     if (!get_string(env, argv[1], &name))
         return enif_make_badarg(env);
@@ -682,8 +759,13 @@ STMT_NIF(sqlite_nif_bind_parameter_index)
     return enif_make_int(env, idx);
 }
 
-STMT_NIF(sqlite_nif_bind_parameter_name)
+static ERL_NIF_TERM
+sqlite_nif_bind_parameter_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif_stmt *stmt = get_stmt(env, argv[0]);
+    if (!stmt)
+        return enif_make_badarg(env);
+
     int idx;
     if (!enif_get_int(env, argv[1], &idx))
         return enif_make_badarg(env);
@@ -695,8 +777,13 @@ STMT_NIF(sqlite_nif_bind_parameter_name)
     return make_string(env, name);
 }
 
-DB_NIF(sqlite_nif_exec)
+static ERL_NIF_TERM
+sqlite_nif_exec(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
+    sqlite_nif *db = get_db(env, argv[0]);
+    if (!db)
+        return enif_make_badarg(env);
+
     ErlNifBinary sql;
     if (!get_string(env, argv[1], &sql))
         return enif_make_badarg(env);
