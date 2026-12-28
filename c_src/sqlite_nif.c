@@ -125,8 +125,7 @@ sqlite_nif_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
     if (db->sqlite != NULL)
     {
-        // TODO
-        int rc = sqlite3_close_v2(db->sqlite);
+        int rc = sqlite3_close(db->sqlite);
         if (rc != SQLITE_OK)
             return enif_make_int(env, rc);
 

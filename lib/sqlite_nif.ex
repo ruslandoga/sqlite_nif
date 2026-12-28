@@ -77,12 +77,26 @@ defmodule SQLiteNIF do
   defp dirty_io_open_nif(_path, _flags), do: :erlang.nif_error(:undef)
 
   @doc """
-  Closes a database using [sqlite3_close_v2()](https://www.sqlite.org/c3ref/close.html)
+  Closes a connection using [sqlite3_close()](https://www.sqlite.org/c3ref/close.html).
+
+  Call `finalize/1` on every prepared statement before closing the connection.
+  An outstanding statement causes `close/1` to raise `SQLiteNIF.Error` with
+  code 5 (`SQLITE_BUSY`), even if the statement has finished or been reset.
+  The connection and its statements remain usable. Finalize the outstanding
+  statements and retry.
+
+  A successful close rolls back any open transaction. Closing the same
+  connection again returns `:ok`.
 
       iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> SQLiteNIF.finalize(stmt)
+      :ok
       iex> SQLiteNIF.close(db)
       :ok
 
+  If the garbage collector releases the connection first, SQLite defers
+  cleanup until the last outstanding statement is finalized.
   """
   @spec close(db) :: :ok
   def close(db) do

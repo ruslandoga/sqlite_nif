@@ -32,24 +32,107 @@ defmodule SQLiteNIFTest do
       await_until(fn -> SQLiteNIF.memory_used() == 0 end)
       assert SQLiteNIF.memory_used() == 0
     end
+
+    test "releases the connection when the last outstanding statement is finalized" do
+      parent = self()
+
+      {pid, monitor} =
+        spawn_monitor(fn ->
+          db = SQLiteNIF.open(":memory:", [:readonly])
+
+          send(
+            parent,
+            {self(), SQLiteNIF.prepare(db, "select 1"), SQLiteNIF.prepare(db, "select 2")}
+          )
+        end)
+
+      assert_receive {^pid, first, last}, 1_000
+      assert_receive {:DOWN, ^monitor, :process, ^pid, :normal}, 1_000
+      assert :ok = SQLiteNIF.finalize(first)
+      assert SQLiteNIF.memory_used() > 0
+      assert :ok = SQLiteNIF.finalize(last)
+      await_until(fn -> SQLiteNIF.memory_used() == 0 end, 1_000)
+    end
   end
 
   describe "close/1" do
-    setup do
-      {:ok, db: SQLiteNIF.open(":memory:", [:readonly])}
-    end
-
-    test "closes a database", %{db: db} do
+    test "closing a connection twice succeeds" do
+      db = SQLiteNIF.open(":memory:", [:readonly])
+      assert :ok = SQLiteNIF.close(db)
       assert :ok = SQLiteNIF.close(db)
     end
 
-    test "doesn't close if database is still in use", %{db: db} do
-      stmt = SQLiteNIF.prepare(db, "select 1 + 1")
-      assert :ok = SQLiteNIF.close(db)
-      assert SQLiteNIF.memory_used() > 0
+    test "a failed close preserves the connection and the current row position" do
+      db = SQLiteNIF.open(":memory:", [:readonly])
+      stmt = SQLiteNIF.prepare(db, "values (1), (2)")
+
+      assert {:row, [1]} = SQLiteNIF.step(stmt)
+      assert_close_busy(db)
+      assert :ok = SQLiteNIF.exec(db, "select 42")
+      assert {:row, [2]} = SQLiteNIF.step(stmt)
+      assert :done = SQLiteNIF.step(stmt)
+      assert_close_busy(db)
+      assert :ok = SQLiteNIF.reset(stmt)
+      assert_close_busy(db)
       assert :ok = SQLiteNIF.finalize(stmt)
-      await_until(fn -> SQLiteNIF.memory_used() == 0 end)
-      assert SQLiteNIF.memory_used() == 0
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "stays busy until the last statement is finalized, regardless of order" do
+      for order <- [[0, 1, 2], [2, 1, 0], [1, 0, 2]] do
+        db = SQLiteNIF.open(":memory:", [:readonly])
+        statements = for i <- 0..2, do: SQLiteNIF.prepare(db, "select #{i}")
+
+        for i <- order do
+          assert_close_busy(db)
+          stmt = Enum.fetch!(statements, i)
+          assert [[^i]] = SQLiteNIF.fetch_all(stmt)
+          assert :ok = SQLiteNIF.finalize(stmt)
+          assert :ok = SQLiteNIF.finalize(stmt)
+        end
+
+        assert :ok = SQLiteNIF.close(db)
+        assert :ok = SQLiteNIF.close(db)
+      end
+    end
+
+    test "can retry after the last statement reference is collected" do
+      db = SQLiteNIF.open(":memory:", [:readonly])
+
+      task =
+        Task.async(fn ->
+          stmt = SQLiteNIF.prepare(db, "select 1")
+          assert_close_busy(db)
+          assert {:row, [1]} = SQLiteNIF.step(stmt)
+        end)
+
+      Task.await(task)
+      await_until(fn -> close_if_ready(db) end, 1_000)
+    end
+
+    @tag :tmp_dir
+    test "only a successful close rolls back a transaction and releases its lock", %{tmp_dir: dir} do
+      path = Path.join(dir, "close.db")
+      db = SQLiteNIF.open(path, [:readwrite, :create])
+      other = SQLiteNIF.open(path, [:readwrite])
+      :ok = SQLiteNIF.exec(db, "create table t(i); begin immediate; insert into t values (1)")
+      stmt = SQLiteNIF.prepare(db, "select i from t")
+
+      assert_close_busy(db)
+      assert [[1]] = SQLiteNIF.fetch_all(stmt)
+
+      error =
+        assert_raise SQLiteNIF.Error, fn -> SQLiteNIF.exec(other, "insert into t values (2)") end
+
+      assert error.code == 5
+
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(db)
+      assert :ok = SQLiteNIF.exec(other, "insert into t values (3)")
+      query = SQLiteNIF.prepare(other, "select i from t")
+      assert [[3]] = SQLiteNIF.fetch_all(query)
+      assert :ok = SQLiteNIF.finalize(query)
+      assert :ok = SQLiteNIF.close(other)
     end
   end
 
@@ -298,6 +381,20 @@ defmodule SQLiteNIFTest do
         end
       end
     end
+  end
+
+  defp assert_close_busy(db) do
+    error = assert_raise SQLiteNIF.Error, fn -> SQLiteNIF.close(db) end
+    assert error.code == 5
+    assert error.message =~ "unfinalized statements"
+  end
+
+  defp close_if_ready(db) do
+    SQLiteNIF.close(db) == :ok
+  rescue
+    error in SQLiteNIF.Error ->
+      assert error.code == 5
+      false
   end
 
   defp sqlite_row(columns) do
