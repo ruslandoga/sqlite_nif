@@ -26,4 +26,7 @@ SQLiteNIF.fetch_all(stmt)
 #   [101, "Sort your data based on your commonly-used queries", "2025-06-06", 2.718],
 #   [115, "Granules are the smallest chunks of data read", "2025-03-14", 3.14159]
 # ]
+
+SQLiteNIF.finalize(stmt)
+SQLiteNIF.close(db)
 ```
