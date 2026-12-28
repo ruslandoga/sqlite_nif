@@ -18,20 +18,20 @@
 
 Benchee.run(
   %{
-    "bind_null" => fn %{stmt: stmt} -> SQLiteNIF.bind_null(stmt, 1) end,
-    "bind_integer" => fn %{stmt: stmt} -> SQLiteNIF.bind_integer(stmt, 1, 100) end,
-    "bind_float" => fn %{stmt: stmt} -> SQLiteNIF.bind_float(stmt, 1, 42.5) end,
-    "bind_text" => fn %{stmt: stmt} -> SQLiteNIF.bind_text(stmt, 1, "hello") end,
-    "bind_blob" => fn %{stmt: stmt} -> SQLiteNIF.bind_blob(stmt, 1, <<0, 0, 0>>) end
+    "bind_null" => fn %{stmt: stmt} -> :ok = SQLiteNIF.bind_null(stmt, 1) end,
+    "bind_integer" => fn %{stmt: stmt} -> :ok = SQLiteNIF.bind_integer(stmt, 1, 100) end,
+    "bind_float" => fn %{stmt: stmt} -> :ok = SQLiteNIF.bind_float(stmt, 1, 42.5) end,
+    "bind_text" => fn %{stmt: stmt} -> :ok = SQLiteNIF.bind_text(stmt, 1, "hello") end,
+    "bind_blob" => fn %{stmt: stmt} -> :ok = SQLiteNIF.bind_blob(stmt, 1, <<0, 0, 0>>) end
   },
   before_scenario: fn _input ->
-    db = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
-    stmt = SQLiteNIF.prepare(db, "select ?")
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
+    {:ok, stmt} = SQLiteNIF.prepare(db, "select ?")
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    SQLiteNIF.finalize(stmt)
-    SQLiteNIF.close(db)
+    :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
   end,
   # https://github.com/bencheeorg/benchee/issues/389#issuecomment-1801511676
   time: 1

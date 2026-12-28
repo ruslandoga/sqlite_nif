@@ -1,4 +1,3 @@
-#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -88,6 +87,18 @@ make_badarg(ErlNifEnv *env, ERL_NIF_TERM arg)
     return enif_raise_exception(env, badarg);
 }
 
+static int
+get_live_db(ErlNifEnv *env, ERL_NIF_TERM term, sqlite_nif **db)
+{
+    return enif_get_resource(env, term, db_t, (void **)db) && (*db)->sqlite != NULL;
+}
+
+static int
+get_live_stmt(ErlNifEnv *env, ERL_NIF_TERM term, sqlite_nif_stmt **stmt)
+{
+    return enif_get_resource(env, term, stmt_t, (void **)stmt) && (*stmt)->sqlite != NULL;
+}
+
 static ERL_NIF_TERM
 sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
@@ -107,7 +118,6 @@ sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (rc != SQLITE_OK)
     {
         enif_release_resource(db);
-        assert(db->sqlite == NULL);
         return enif_make_int(env, rc);
     }
 
@@ -139,7 +149,7 @@ static ERL_NIF_TERM
 sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     ErlNifBinary sql;
@@ -159,7 +169,6 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (rc != SQLITE_OK)
     {
         enif_release_resource(stmt);
-        assert(stmt->sqlite == NULL);
         return enif_make_int(env, rc);
     }
 
@@ -172,7 +181,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -192,7 +201,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -212,7 +221,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_integer(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -231,7 +240,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_float(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -250,7 +259,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_null(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -265,7 +274,7 @@ static ERL_NIF_TERM
 sqlite_nif_reset(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     // TODO check rc?
@@ -308,7 +317,7 @@ static ERL_NIF_TERM
 sqlite_nif_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int rc = sqlite3_step(stmt->sqlite);
@@ -329,7 +338,7 @@ static ERL_NIF_TERM
 sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     unsigned int steps;
@@ -371,7 +380,7 @@ static ERL_NIF_TERM
 sqlite_nif_interrupt(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     sqlite3_interrupt(db->sqlite);
@@ -400,7 +409,7 @@ static ERL_NIF_TERM
 sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int stmt_param_count = sqlite3_bind_parameter_count(stmt->sqlite);
@@ -505,7 +514,7 @@ static ERL_NIF_TERM
 sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int column_count = sqlite3_column_count(stmt->sqlite);
@@ -541,7 +550,7 @@ static ERL_NIF_TERM
 sqlite_nif_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     sqlite_int64 changes = sqlite3_changes64(db->sqlite);
@@ -552,7 +561,7 @@ static ERL_NIF_TERM
 sqlite_nif_total_changes64(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     sqlite_int64 total_changes = sqlite3_total_changes64(db->sqlite);
@@ -563,7 +572,7 @@ static ERL_NIF_TERM
 sqlite_nif_clear_bindings(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int rc = sqlite3_clear_bindings(stmt->sqlite);
@@ -574,7 +583,7 @@ static ERL_NIF_TERM
 sqlite_nif_enable_load_extension(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     int rc;
@@ -598,7 +607,7 @@ static ERL_NIF_TERM
 sqlite_nif_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     const char *sql = sqlite3_sql(stmt->sqlite);
@@ -609,7 +618,7 @@ static ERL_NIF_TERM
 sqlite_nif_expanded_sql(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     char *sql = sqlite3_expanded_sql(stmt->sqlite);
@@ -622,7 +631,7 @@ static ERL_NIF_TERM
 sqlite_nif_get_autocommit(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     int autocommit = sqlite3_get_autocommit(db->sqlite);
@@ -633,7 +642,7 @@ static ERL_NIF_TERM
 sqlite_nif_last_insert_rowid(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     sqlite3_int64 last_insert_rowid = sqlite3_last_insert_rowid(db->sqlite);
@@ -651,7 +660,7 @@ static ERL_NIF_TERM
 sqlite_nif_column_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int column_count = sqlite3_column_count(stmt->sqlite);
@@ -662,7 +671,7 @@ static ERL_NIF_TERM
 sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -680,7 +689,7 @@ static ERL_NIF_TERM
 sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int column_count = sqlite3_column_count(stmt->sqlite);
@@ -702,7 +711,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_parameter_count(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int bind_parameter_count = sqlite3_bind_parameter_count(stmt->sqlite);
@@ -713,7 +722,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_parameter_index(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     ErlNifBinary name;
@@ -728,7 +737,7 @@ static ERL_NIF_TERM
 sqlite_nif_bind_parameter_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
-    if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
     int idx;
@@ -746,7 +755,7 @@ static ERL_NIF_TERM
 sqlite_nif_exec(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif *db;
-    if (!enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (!get_live_db(env, argv[0], &db))
         return make_badarg(env, argv[0]);
 
     ErlNifBinary sql;
@@ -776,11 +785,11 @@ sqlite_nif_errmsg(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     sqlite_nif *db;
     sqlite_nif_stmt *stmt;
 
-    if (enif_get_resource(env, argv[0], db_t, (void **)&db))
+    if (get_live_db(env, argv[0], &db))
     {
         sqlite = db->sqlite;
     }
-    else if (enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
+    else if (get_live_stmt(env, argv[0], &stmt))
     {
         sqlite = sqlite3_db_handle(stmt->sqlite);
     }

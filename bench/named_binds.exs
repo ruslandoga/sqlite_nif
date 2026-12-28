@@ -12,20 +12,20 @@ Benchee.run(
       SQLiteNIF.bind_parameter_index(stmt, ":value")
     end,
     "named bind_null" => fn %{stmt: stmt} ->
-      SQLiteNIF.bind_null(stmt, SQLiteNIF.bind_parameter_index(stmt, ":value"))
+      :ok = SQLiteNIF.bind_null(stmt, SQLiteNIF.bind_parameter_index(stmt, ":value"))
     end,
     "bind_null" => fn %{stmt: stmt} ->
-      SQLiteNIF.bind_null(stmt, 1)
+      :ok = SQLiteNIF.bind_null(stmt, 1)
     end
   },
   before_scenario: fn _input ->
-    db = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
-    stmt = SQLiteNIF.prepare(db, "select :value")
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
+    {:ok, stmt} = SQLiteNIF.prepare(db, "select :value")
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    SQLiteNIF.finalize(stmt)
-    SQLiteNIF.close(db)
+    :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
   end,
   # https://github.com/bencheeorg/benchee/issues/389#issuecomment-1801511676
   time: 1

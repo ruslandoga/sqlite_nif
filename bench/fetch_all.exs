@@ -35,7 +35,7 @@ select i, 'hello' || i, null from cte
 """
 
 Benchee.run(
-  %{"fetch_all" => fn %{stmt: stmt} -> SQLiteNIF.fetch_all(stmt) end},
+  %{"fetch_all" => fn %{stmt: stmt} -> {:ok, _rows} = SQLiteNIF.fetch_all(stmt) end},
   inputs: %{
     "10 rows" => 10,
     "100 rows" => 100,
@@ -43,13 +43,13 @@ Benchee.run(
     "10000 rows" => 10000
   },
   before_scenario: fn rows ->
-    db = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
-    stmt = SQLiteNIF.prepare(db, sql, [:persistent])
-    SQLiteNIF.bind_integer(stmt, 1, rows)
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly, :nomutex])
+    {:ok, stmt} = SQLiteNIF.prepare(db, sql, [:persistent])
+    :ok = SQLiteNIF.bind_integer(stmt, 1, rows)
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    SQLiteNIF.finalize(stmt)
-    SQLiteNIF.close(db)
+    :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
   end
 )
