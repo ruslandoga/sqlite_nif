@@ -29,13 +29,13 @@ Benchee.run(
       fn columns -> {columns, columns} end
     ),
   before_scenario: fn columns ->
-    db = SQLiteNIF.open(":memory:", [:readonly])
-    stmt = SQLiteNIF.prepare(db, "SELECT " <> columns)
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+    {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT " <> columns)
     %{db: db, stmt: stmt}
   end,
   after_scenario: fn %{db: db, stmt: stmt} ->
-    SQLiteNIF.finalize(stmt)
-    SQLiteNIF.close(db)
+    :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
   end,
   time: 2
 )

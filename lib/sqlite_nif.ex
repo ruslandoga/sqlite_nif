@@ -1,5 +1,14 @@
 defmodule SQLiteNIF do
-  @moduledoc "SQLite bindings for Elixir"
+  @moduledoc """
+  SQLite bindings for Elixir.
+
+  SQLite failures return `{:error, %SQLiteNIF.Error{}}`. Check each result before
+  continuing, especially when starting or committing a transaction. Callers
+  can match on the SQLite error code or raise the returned exception.
+
+  Invalid arguments, including a closed connection or a finalized statement
+  where a live handle is required, raise exceptions.
+  """
 
   @type db :: reference
   @type stmt :: reference
@@ -7,10 +16,12 @@ defmodule SQLiteNIF do
   @type row :: [value]
 
   defmodule Error do
-    @moduledoc "SQLite3 error"
+    @moduledoc "A SQLite result code and its error message."
     defexception [:code, :message]
     @type t :: %__MODULE__{code: integer, message: String.t()}
   end
+
+  @type error :: {:error, Error.t()}
 
   open_flags = [
     readonly: 0x00000001,
@@ -59,18 +70,18 @@ defmodule SQLiteNIF do
   @doc """
   Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html)
 
-      iex> _writer = SQLiteNIF.open("test.db", [:readwrite, :create, :wal, :exrescode])
-      iex> _reader = SQLiteNIF.open("test.db", [:readonly, :exrescode])
-      iex> _memory = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> {:ok, _writer} = SQLiteNIF.open("test.db", [:readwrite, :create, :wal, :exrescode])
+      iex> {:ok, _reader} = SQLiteNIF.open("test.db", [:readonly, :exrescode])
+      iex> {:ok, _memory} = SQLiteNIF.open(":memory:", [:readwrite])
 
   """
-  @spec open(Path.t(), [open_flag]) :: db
+  @spec open(Path.t(), [open_flag]) :: {:ok, db} | error
   def open(path, flags) do
     flags = bor_open_flags(flags, 0)
 
     case dirty_io_open_nif(c_str(path), flags) do
-      db when is_reference(db) -> db
-      rc -> raise Error, code: rc, message: errstr(rc)
+      db when is_reference(db) -> {:ok, db}
+      rc -> error(rc)
     end
   end
 
@@ -80,16 +91,17 @@ defmodule SQLiteNIF do
   Closes a connection using [sqlite3_close()](https://www.sqlite.org/c3ref/close.html).
 
   Call `finalize/1` on every prepared statement before closing the connection.
-  An outstanding statement causes `close/1` to raise `SQLiteNIF.Error` with
-  code 5 (`SQLITE_BUSY`), even if the statement has finished or been reset.
+  If any statement is outstanding, `close/1` returns
+  `{:error, %SQLiteNIF.Error{code: 5}}` (`SQLITE_BUSY`), even if the statement
+  has finished or been reset.
   The connection and its statements remain usable. Finalize the outstanding
   statements and retry.
 
   A successful close rolls back any open transaction. Closing the same
   connection again returns `:ok`.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1")
       iex> SQLiteNIF.finalize(stmt)
       :ok
       iex> SQLiteNIF.close(db)
@@ -98,18 +110,18 @@ defmodule SQLiteNIF do
   If the garbage collector releases the connection first, SQLite defers
   cleanup until the last outstanding statement is finalized.
   """
-  @spec close(db) :: :ok
+  @spec close(db) :: :ok | error
   def close(db) do
     case dirty_io_close_nif(db) do
       :ok = ok -> ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
+      rc -> error(rc, errmsg(db))
     end
   end
 
   defp dirty_io_close_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc "Same as `prepare/3` but with no flags."
-  @spec prepare(db, binary) :: stmt
+  @spec prepare(db, binary) :: {:ok, stmt} | error
   def prepare(db, sql), do: prepare(db, sql, [])
 
   prepare_flags = [persistent: 0x01, normalize: 0x02, no_vtab: 0x04]
@@ -135,21 +147,21 @@ defmodule SQLiteNIF do
   @doc """
   Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html)
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, _stmt} = SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.prepare(db, "SEL 42")
-      ** (SQLiteNIF.Error) near "SEL": syntax error
+      {:error, %SQLiteNIF.Error{code: 1, message: ~s(near "SEL": syntax error)}}
 
   """
-  @spec prepare(db, binary, [prepare_flag]) :: stmt
+  @spec prepare(db, binary, [prepare_flag]) :: {:ok, stmt} | error
   def prepare(db, sql, flags) do
     flags = bor_prepare_flags(flags, 0)
 
     case prepare_nif(db, sql, flags) do
-      stmt when is_reference(stmt) -> stmt
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
+      stmt when is_reference(stmt) -> {:ok, stmt}
+      rc -> error(rc, errmsg(db))
     end
   end
 
@@ -158,8 +170,8 @@ defmodule SQLiteNIF do
   @doc """
   Returns number of SQL parameters in a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?, ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?, ?")
       iex> SQLiteNIF.bind_parameter_count(stmt)
       2
 
@@ -170,8 +182,8 @@ defmodule SQLiteNIF do
   @doc """
   Returns the index of a named parameter in a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
       iex> SQLiteNIF.bind_parameter_index(stmt, ":name")
       1
 
@@ -186,13 +198,13 @@ defmodule SQLiteNIF do
   @doc """
   Returns the name of a parameter in a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT sql FROM sqlite_master WHERE name = :name")
       iex> SQLiteNIF.bind_parameter_name(stmt, 1)
       ":name"
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_parameter_name(stmt, 1)
       nil
 
@@ -203,23 +215,20 @@ defmodule SQLiteNIF do
   @doc """
   Binds a text value to a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_text(stmt, 1, "Alice")
       :ok
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1")
       iex> SQLiteNIF.bind_text(stmt, 1, "Alice")
-      ** (SQLiteNIF.Error) column index out of range
+      {:error, %SQLiteNIF.Error{code: 25, message: "column index out of range"}}
 
   """
-  @spec bind_text(stmt, integer, String.t()) :: :ok
+  @spec bind_text(stmt, integer, String.t()) :: :ok | error
   def bind_text(stmt, index, text) do
-    case bind_text_nif(stmt, index, text) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(bind_text_nif(stmt, index, text), stmt)
   end
 
   defp bind_text_nif(_stmt, _index, _text), do: :erlang.nif_error(:undef)
@@ -227,18 +236,15 @@ defmodule SQLiteNIF do
   @doc """
   Binds a blob value to a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_blob(stmt, 1, <<0, 0, 0>>)
       :ok
 
   """
-  @spec bind_blob(stmt, integer, binary) :: :ok
+  @spec bind_blob(stmt, integer, binary) :: :ok | error
   def bind_blob(stmt, index, blob) do
-    case bind_blob_nif(stmt, index, blob) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(bind_blob_nif(stmt, index, blob), stmt)
   end
 
   defp bind_blob_nif(_stmt, _index, _blob), do: :erlang.nif_error(:undef)
@@ -246,18 +252,15 @@ defmodule SQLiteNIF do
   @doc """
   Binds an integer value to a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_integer(stmt, 1, 42)
       :ok
 
   """
-  @spec bind_integer(stmt, integer, integer) :: :ok
+  @spec bind_integer(stmt, integer, integer) :: :ok | error
   def bind_integer(stmt, index, integer) do
-    case bind_integer_nif(stmt, index, integer) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(bind_integer_nif(stmt, index, integer), stmt)
   end
 
   defp bind_integer_nif(_stmt, _index, _integer), do: :erlang.nif_error(:undef)
@@ -265,18 +268,15 @@ defmodule SQLiteNIF do
   @doc """
   Binds a float value to a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_float(stmt, 1, 3.14)
       :ok
 
   """
-  @spec bind_float(stmt, integer, float) :: :ok
+  @spec bind_float(stmt, integer, float) :: :ok | error
   def bind_float(stmt, index, float) do
-    case bind_float_nif(stmt, index, float) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(bind_float_nif(stmt, index, float), stmt)
   end
 
   defp bind_float_nif(_stmt, _index, _float), do: :erlang.nif_error(:undef)
@@ -284,18 +284,15 @@ defmodule SQLiteNIF do
   @doc """
   Binds a null value to a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.bind_null(stmt, 1)
       :ok
 
   """
-  @spec bind_null(stmt, integer) :: :ok
+  @spec bind_null(stmt, integer) :: :ok | error
   def bind_null(stmt, index) do
-    case bind_null_nif(stmt, index) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(bind_null_nif(stmt, index), stmt)
   end
 
   defp bind_null_nif(_stmt, _index), do: :erlang.nif_error(:undef)
@@ -303,12 +300,12 @@ defmodule SQLiteNIF do
   @doc """
   Resets a prepared statement using [sqlite3_reset()](https://www.sqlite.org/c3ref/reset.html)
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
-      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
-      iex> SQLiteNIF.step(stmt)
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> :ok = SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> {:row, [42]} = SQLiteNIF.step(stmt)
       iex> :ok = SQLiteNIF.reset(stmt)
-      iex> SQLiteNIF.bind_text(stmt, 1, "answer")
+      iex> :ok = SQLiteNIF.bind_text(stmt, 1, "answer")
       iex> SQLiteNIF.step(stmt)
       {:row, ["answer"]}
 
@@ -319,8 +316,8 @@ defmodule SQLiteNIF do
   @doc """
   Releases resources associated with a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
       iex> SQLiteNIF.finalize(stmt)
       :ok
 
@@ -331,31 +328,31 @@ defmodule SQLiteNIF do
   @doc """
   Executes a prepared statement once.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1")
       iex> {:row, [1]} = SQLiteNIF.step(stmt)
       iex> SQLiteNIF.step(stmt)
       :done
 
   """
-  @spec step(stmt) :: {:row, row} | :done
+  @spec step(stmt) :: {:row, row} | :done | error
   def step(stmt) do
     case step_nif(stmt) do
       row when is_list(row) -> {:row, row}
       101 = _SQLITE_DONE -> :done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
   defp step_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc "Same as `step/1` but runs on a regular scheduler."
-  @spec unsafe_step(stmt) :: {:row, row} | :done
+  @spec unsafe_step(stmt) :: {:row, row} | :done | error
   def unsafe_step(stmt) do
     case unsafe_step_nif(stmt) do
       row when is_list(row) -> {:row, row}
       101 = _SQLITE_DONE -> :done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
@@ -364,28 +361,28 @@ defmodule SQLiteNIF do
   @doc """
   Executes a prepared statement `count` times.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "select 1")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "select 1")
       iex> SQLiteNIF.step(stmt, 2)
       {:done, [[1]]}
 
   """
-  @spec step(stmt, non_neg_integer) :: {:rows | :done, [row]}
+  @spec step(stmt, non_neg_integer) :: {:rows | :done, [row]} | error
   def step(stmt, count) do
     case dirty_io_step_nif(stmt, count) do
       {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
   defp dirty_io_step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
 
   @doc "Same as `step/2` but runs on a regular scheduler."
-  @spec unsafe_step(stmt, non_neg_integer) :: {:rows | :done, [row]}
+  @spec unsafe_step(stmt, non_neg_integer) :: {:rows | :done, [row]} | error
   def unsafe_step(stmt, count) do
     case step_nif(stmt, count) do
       {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
@@ -394,20 +391,20 @@ defmodule SQLiteNIF do
   @doc """
   Causes any pending operation to stop at its earliest opportunity.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> cte = \"""
       ...> with recursive c(x) as (
       ...>   values(1) union all
       ...>   select x+1 from c where x < 10000000000000
       ...> ) select sum(x) from c
       ...> \"""
-      iex> stmt = SQLiteNIF.prepare(db, cte)
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, cte)
       iex> spawn(fn ->
       ...>   :timer.sleep(10)
       ...>   :ok = SQLiteNIF.interrupt(db)
       ...> end)
       iex> SQLiteNIF.step(stmt)
-      ** (SQLiteNIF.Error) interrupted
+      {:error, %SQLiteNIF.Error{code: 9, message: "interrupted"}}
 
   """
   @spec interrupt(db) :: :ok
@@ -416,46 +413,60 @@ defmodule SQLiteNIF do
   @doc """
   Returns all rows from a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1")
       iex> SQLiteNIF.fetch_all(stmt)
-      [[1]]
+      {:ok, [[1]]}
 
   """
-  @spec fetch_all(stmt) :: [row]
+  @spec fetch_all(stmt) :: {:ok, [row]} | error
   def fetch_all(stmt) do
     case dirty_io_fetch_all_nif(stmt) do
-      rows when is_list(rows) -> :lists.reverse(rows)
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rows when is_list(rows) -> {:ok, :lists.reverse(rows)}
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
   defp dirty_io_fetch_all_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Bulk-inserts rows into a prepared statement. Must be called inside a transaction.
+  Bulk-inserts rows using a prepared statement inside a transaction.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> insert = SQLiteNIF.prepare(db, "INSERT INTO users (name) VALUES (?)")
-      iex> SQLiteNIF.exec(db, "BEGIN IMMEDIATE")
-      iex> try do
-      ...>   SQLiteNIF.insert_all(insert, [:text], [["Alice"], [nil], ["Bob"]])
-      ...> rescue
-      ...>   e ->
-      ...>     SQLiteNIF.exec(db, "ROLLBACK")
-      ...>     reraise(e, __STACKTRACE__)
-      ...> else
-      ...>   _ ->
-      ...>     SQLiteNIF.exec(db, "COMMIT")
+  Commit only after `:done`. If an insert or the commit fails, roll back any
+  transaction that SQLite left open. The `after` block preserves the original
+  failure and also runs if an invalid argument raises.
+
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT UNIQUE)")
+      iex> {:ok, insert} = SQLiteNIF.prepare(db, "INSERT INTO users (name) VALUES (?)")
+      iex> insert_names = fn rows ->
+      ...>   with :ok <- SQLiteNIF.exec(db, "BEGIN IMMEDIATE") do
+      ...>     try do
+      ...>       with :done <- SQLiteNIF.insert_all(insert, [:text], rows) do
+      ...>         SQLiteNIF.exec(db, "COMMIT")
+      ...>       end
+      ...>     after
+      ...>       if SQLiteNIF.get_autocommit(db) == 0 do
+      ...>         SQLiteNIF.exec(db, "ROLLBACK")
+      ...>       end
+      ...>     end
+      ...>   end
       ...> end
+      iex> :ok = insert_names.([["Alice"], ["Bob"]])
+      iex> insert_names.([["Carol"], ["Alice"]])
+      {:error, %SQLiteNIF.Error{code: 19, message: "UNIQUE constraint failed: users.name"}}
+      iex> SQLiteNIF.get_autocommit(db)
+      1
+      iex> {:ok, query} = SQLiteNIF.prepare(db, "SELECT name FROM users ORDER BY name")
+      iex> SQLiteNIF.fetch_all(query)
+      {:ok, [["Alice"], ["Bob"]]}
 
   """
-  @spec insert_all(stmt, [:integer | :float | :text | :blob], [row]) :: :done
+  @spec insert_all(stmt, [:integer | :float | :text | :blob], [row]) :: :done | error
   def insert_all(stmt, types, rows) do
     case dirty_io_insert_all_nif(stmt, process_types(types), rows) do
       :done = done -> done
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
+      rc -> error(rc, errmsg(stmt))
     end
   end
 
@@ -475,9 +486,9 @@ defmodule SQLiteNIF do
   @doc """
   Returns the number of rows changed by the most recent statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> :ok = SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
       iex> SQLiteNIF.changes(db)
       2
 
@@ -488,10 +499,10 @@ defmodule SQLiteNIF do
   @doc """
   Returns the total number of rows changed since the database connection was open.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
-      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Charlie')")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> :ok = SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> :ok = SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Charlie')")
       iex> SQLiteNIF.total_changes(db)
       3
 
@@ -502,20 +513,17 @@ defmodule SQLiteNIF do
   @doc """
   Resets all bindings on a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT ?")
-      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
+      iex> :ok = SQLiteNIF.bind_integer(stmt, 1, 42)
       iex> :ok = SQLiteNIF.clear_bindings(stmt)
       iex> SQLiteNIF.step(stmt)
       {:row, [nil]}
 
   """
-  @spec clear_bindings(stmt) :: :ok
+  @spec clear_bindings(stmt) :: :ok | error
   def clear_bindings(stmt) do
-    case clear_bindings_nif(stmt) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(stmt) || errstr(rc)
-    end
+    status(clear_bindings_nif(stmt), stmt)
   end
 
   defp clear_bindings_nif(_stmt), do: :erlang.nif_error(:undef)
@@ -523,18 +531,15 @@ defmodule SQLiteNIF do
   @doc """
   Enables or disables extension loading.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> SQLiteNIF.enable_load_extension(db, true)
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> :ok = SQLiteNIF.enable_load_extension(db, true)
       iex> SQLiteNIF.enable_load_extension(db, false)
       :ok
 
   """
-  @spec enable_load_extension(db, boolean) :: :ok
+  @spec enable_load_extension(db, boolean) :: :ok | error
   def enable_load_extension(db, onoff) do
-    case enable_load_extension_nif(db, onoff) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    status(enable_load_extension_nif(db, onoff), db)
   end
 
   defp enable_load_extension_nif(_db, _onoff), do: :erlang.nif_error(:undef)
@@ -542,9 +547,9 @@ defmodule SQLiteNIF do
   @doc """
   Returns the SQL text used to create a prepared statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "select ?")
-      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "select ?")
+      iex> :ok = SQLiteNIF.bind_integer(stmt, 1, 42)
       iex> SQLiteNIF.sql(stmt)
       "select ?"
 
@@ -555,9 +560,9 @@ defmodule SQLiteNIF do
   @doc """
   Returns the SQL text used to create a prepared statement with bound parameters expanded.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "select ?")
-      iex> SQLiteNIF.bind_integer(stmt, 1, 42)
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "select ?")
+      iex> :ok = SQLiteNIF.bind_integer(stmt, 1, 42)
       iex> SQLiteNIF.expanded_sql(stmt)
       "select 42"
 
@@ -568,12 +573,12 @@ defmodule SQLiteNIF do
   @doc """
   Tests for auto-commit mode.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
       iex> SQLiteNIF.get_autocommit(db)
       1
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> SQLiteNIF.exec(db, "begin")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> :ok = SQLiteNIF.exec(db, "begin")
       iex> SQLiteNIF.get_autocommit(db)
       0
 
@@ -584,9 +589,9 @@ defmodule SQLiteNIF do
   @doc """
   Returns the rowid of the most recent successful INSERT.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
+      iex> :ok = SQLiteNIF.exec(db, "INSERT INTO users (name) VALUES ('Alice'), ('Bob')")
       iex> SQLiteNIF.last_insert_rowid(db)
       2
 
@@ -600,7 +605,7 @@ defmodule SQLiteNIF do
       iex> SQLiteNIF.memory_used()
       0
 
-      iex> SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, _db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> memory_used = SQLiteNIF.memory_used()
       iex> memory_used > 0
       true
@@ -612,8 +617,8 @@ defmodule SQLiteNIF do
   @doc """
   Returns number of columns in a result set.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1, 2, 3")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1, 2, 3")
       iex> SQLiteNIF.column_count(stmt)
       3
 
@@ -624,8 +629,8 @@ defmodule SQLiteNIF do
   @doc """
   Returns the name of a column in a result set.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
       iex> SQLiteNIF.column_name(stmt, 0)
       "one"
 
@@ -636,8 +641,8 @@ defmodule SQLiteNIF do
   @doc """
   Returns the names of all columns in a result set.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
-      iex> stmt = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
       iex> SQLiteNIF.column_names(stmt)
       ["one", "two", "three"]
 
@@ -648,24 +653,28 @@ defmodule SQLiteNIF do
   @doc """
   Executes an SQL statement.
 
-      iex> db = SQLiteNIF.open(":memory:", [:readwrite])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
       iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
       :ok
 
-      iex> db = SQLiteNIF.open(":memory:", [:readonly])
+      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      ** (SQLiteNIF.Error) attempt to write a readonly database
+      {:error, %SQLiteNIF.Error{code: 8, message: "attempt to write a readonly database"}}
 
   """
-  @spec exec(db, String.t()) :: :ok
+  @spec exec(db, String.t()) :: :ok | error
   def exec(db, sql) do
-    case exec_nif(db, c_str(sql)) do
-      0 = _SQLITE_OK -> :ok
-      rc -> raise Error, code: rc, message: errmsg(db) || errstr(rc)
-    end
+    status(exec_nif(db, c_str(sql)), db)
   end
 
   defp exec_nif(_db, _sql), do: :erlang.nif_error(:undef)
+
+  defp status(0, _handle), do: :ok
+  defp status(rc, handle), do: error(rc, errmsg(handle))
+
+  defp error(rc, message \\ nil) do
+    {:error, %Error{code: rc, message: message || errstr(rc)}}
+  end
 
   @spec errstr(integer) :: String.t()
   defp errstr(_rc), do: :erlang.nif_error(:undef)

@@ -37,12 +37,12 @@ resource = fn input ->
   if File.exists?(path <> "-wal"), do: File.rm!(path <> "-wal")
   if File.exists?(path <> "-shm"), do: File.rm!(path <> "-shm")
 
-  db = SQLiteNIF.open(path, flags)
-  SQLiteNIF.exec(db, create)
+  {:ok, db} = SQLiteNIF.open(path, flags)
+  :ok = SQLiteNIF.exec(db, create)
 
-  begin = SQLiteNIF.prepare(db, "begin immediate", [:persistent])
-  insert = SQLiteNIF.prepare(db, insert, [:persistent])
-  rollback = SQLiteNIF.prepare(db, "rollback", [:persistent])
+  {:ok, begin} = SQLiteNIF.prepare(db, "begin immediate", [:persistent])
+  {:ok, insert} = SQLiteNIF.prepare(db, insert, [:persistent])
+  {:ok, rollback} = SQLiteNIF.prepare(db, "rollback", [:persistent])
 
   %{
     before_scenario: fn ->
@@ -54,10 +54,10 @@ resource = fn input ->
     rows: rows,
     after_scenario: fn ->
       :done = SQLiteNIF.step(rollback)
-      SQLiteNIF.finalize(begin)
-      SQLiteNIF.finalize(insert)
-      SQLiteNIF.finalize(rollback)
-      SQLiteNIF.close(db)
+      :ok = SQLiteNIF.finalize(begin)
+      :ok = SQLiteNIF.finalize(insert)
+      :ok = SQLiteNIF.finalize(rollback)
+      :ok = SQLiteNIF.close(db)
     end
   }
 end
@@ -101,7 +101,7 @@ Benchee.run(
   %{
     "insert_all" => fn input ->
       %{insert: insert, types: types, rows: rows} = input
-      SQLiteNIF.insert_all(insert, types, rows)
+      :done = SQLiteNIF.insert_all(insert, types, rows)
     end
   },
   inputs:
