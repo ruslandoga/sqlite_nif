@@ -33,7 +33,6 @@ db_type_destructor(ErlNifEnv *env, void *arg)
     sqlite_nif *db = (sqlite_nif *)arg;
     if (db->sqlite)
     {
-        // The GC may release the connection before its statements.
         sqlite3_close_v2(db->sqlite);
         db->sqlite = NULL;
     }
