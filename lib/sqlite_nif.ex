@@ -1,6 +1,10 @@
 defmodule SQLiteNIF do
   @moduledoc """
   SQLite bindings for Elixir.
+
+  SQLiteNIF raises `ArgumentError` if a database path, SQL string or parameter
+  name contains a NUL byte, even at the end. Bound text and BLOB values can
+  contain NUL bytes.
   """
 
   @type db :: reference
