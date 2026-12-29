@@ -107,8 +107,8 @@ defmodule SQLiteNIF do
       iex> SQLiteNIF.close(db)
       :ok
 
-  If the garbage collector releases the connection first, SQLite defers
-  cleanup until the last outstanding statement is finalized.
+  If you drop the connection reference, outstanding statements keep the
+  connection open until you finalize them or the garbage collector releases them.
   """
   @spec close(db) :: :ok | error
   def close(db) do
@@ -145,7 +145,10 @@ defmodule SQLiteNIF do
   defp bor_prepare_flags([] = _done, result), do: result
 
   @doc """
-  Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html)
+  Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html).
+
+  A function can return just the statement. It keeps its connection alive
+  until finalization, even if the process that prepared it exits.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, _stmt} = SQLiteNIF.prepare(db, "SELECT ?", [:persistent])
@@ -314,7 +317,8 @@ defmodule SQLiteNIF do
   def reset(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Releases resources associated with a prepared statement.
+  Releases the prepared statement and its reference to the connection.
+  Other outstanding statements on the same connection remain usable.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")

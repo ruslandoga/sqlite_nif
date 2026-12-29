@@ -24,6 +24,7 @@ typedef struct _db
 typedef struct _stmt
 {
     sqlite3_stmt *sqlite;
+    sqlite_nif *db;
 } sqlite_nif_stmt;
 
 static void
@@ -38,14 +39,21 @@ db_type_destructor(ErlNifEnv *env, void *arg)
 }
 
 static void
-stmt_type_destructor(ErlNifEnv *env, void *arg)
+finalize_stmt(sqlite_nif_stmt *stmt)
 {
-    sqlite_nif_stmt *stmt = (sqlite_nif_stmt *)arg;
     if (stmt->sqlite)
     {
         sqlite3_finalize(stmt->sqlite);
         stmt->sqlite = NULL;
+        enif_release_resource(stmt->db);
+        stmt->db = NULL;
     }
+}
+
+static void
+stmt_type_destructor(ErlNifEnv *env, void *arg)
+{
+    finalize_stmt(arg);
 }
 
 static int
@@ -160,16 +168,22 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_get_int(env, argv[2], &flags))
         return make_badarg(env, argv[2]);
 
-    sqlite_nif_stmt *stmt;
-    stmt = enif_alloc_resource(stmt_t, sizeof(sqlite_nif_stmt));
+    sqlite_nif_stmt *stmt = enif_alloc_resource(stmt_t, sizeof(sqlite_nif_stmt));
     if (!stmt)
         return enif_raise_exception(env, am_system_error);
 
+    *stmt = (sqlite_nif_stmt){0};
     int rc = sqlite3_prepare_v3(db->sqlite, (char *)sql.data, sql.size, flags, &stmt->sqlite, NULL);
     if (rc != SQLITE_OK)
     {
         enif_release_resource(stmt);
         return enif_make_int(env, rc);
+    }
+
+    if (stmt->sqlite)
+    {
+        enif_keep_resource(db);
+        stmt->db = db;
     }
 
     ERL_NIF_TERM stmt_resource = enif_make_resource(env, stmt);
@@ -394,13 +408,7 @@ sqlite_nif_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_get_resource(env, argv[0], stmt_t, (void **)&stmt))
         return make_badarg(env, argv[0]);
 
-    if (stmt->sqlite)
-    {
-        // TODO dont lose rc
-        sqlite3_finalize(stmt->sqlite);
-        stmt->sqlite = NULL;
-    }
-
+    finalize_stmt(stmt);
     return am_ok;
 }
 

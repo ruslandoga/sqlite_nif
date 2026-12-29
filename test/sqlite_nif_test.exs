@@ -58,9 +58,64 @@ defmodule SQLiteNIFTest do
       assert_receive {^pid, first, last}, 1_000
       assert_receive {:DOWN, ^monitor, :process, ^pid, :normal}, 1_000
       assert :ok = SQLiteNIF.finalize(first)
-      assert SQLiteNIF.memory_used() > 0
+      assert :ok = SQLiteNIF.finalize(first)
+      assert {:ok, [[2]]} = SQLiteNIF.fetch_all(last)
       assert :ok = SQLiteNIF.finalize(last)
       await_until(fn -> SQLiteNIF.memory_used() == 0 end, 1_000)
+      assert :ok = SQLiteNIF.finalize(last)
+    end
+  end
+
+  describe "statement lifetime" do
+    @describetag :tmp_dir
+
+    setup %{tmp_dir: dir} do
+      path = Path.join(dir, "statements.db")
+      {:ok, db} = SQLiteNIF.open(path, [:readwrite, :create])
+      :ok = SQLiteNIF.exec(db, "create table t(v integer unique); insert into t values(42)")
+      {:ok, db: db, path: path}
+    end
+
+    test "a statement alone can recompile after a schema change", %{db: db, path: path} do
+      stmt = prepare_only(path, "select v from t")
+      :erlang.garbage_collect()
+
+      assert :ok = SQLiteNIF.exec(db, "alter table t add column extra text")
+      assert {:ok, [[42]]} = SQLiteNIF.fetch_all(stmt)
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "a statement alone preserves the SQLite constraint error", %{db: db, path: path} do
+      sql = "insert into t values(42)"
+      {:ok, control} = SQLiteNIF.prepare(db, sql)
+      stmt = prepare_only(path, sql)
+      :erlang.garbage_collect()
+
+      error = SQLiteNIF.step(control)
+
+      assert {:error, %SQLiteNIF.Error{code: 19, message: "UNIQUE constraint failed: t.v"}} =
+               error
+
+      assert SQLiteNIF.step(stmt) == error
+      assert :ok = SQLiteNIF.finalize(control)
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "collecting the last statement releases its connection's write lock", %{
+      db: db,
+      path: path
+    } do
+      stmt = prepare_only(path, "begin immediate")
+      :erlang.garbage_collect()
+      assert :done = SQLiteNIF.step(stmt)
+      assert {:error, %SQLiteNIF.Error{code: 5}} = SQLiteNIF.exec(db, "begin immediate")
+      assert :ok = SQLiteNIF.reset(stmt)
+
+      :erlang.garbage_collect()
+      await_until(fn -> SQLiteNIF.exec(db, "begin immediate") == :ok end, 1_000)
+      assert :ok = SQLiteNIF.close(db)
     end
   end
 
@@ -478,6 +533,12 @@ defmodule SQLiteNIFTest do
   defp sqlite_integer do
     range = -0x8000_0000_0000_0000..0x7FFF_FFFF_FFFF_FFFF
     one_of([integer(), integer(range), member_of([range.first, range.last])])
+  end
+
+  defp prepare_only(path, sql) do
+    {:ok, db} = SQLiteNIF.open(path, [:readwrite])
+    {:ok, stmt} = SQLiteNIF.prepare(db, sql)
+    stmt
   end
 
   defp prepare_fetch_all(db, sql) do
