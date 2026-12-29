@@ -131,7 +131,6 @@ inspect_c_str(ErlNifEnv *env, ERL_NIF_TERM term)
     if (!enif_inspect_iolist_as_binary(env, term, &str) || str.size == 0)
         return NULL;
 
-    // The first NUL must be the terminator that c_str/1 added.
     if (memchr(str.data, 0, str.size) != str.data + str.size - 1)
         return NULL;
 
@@ -195,7 +194,6 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_inspect_binary(env, argv[1], &sql))
         return make_badarg(env, argv[1]);
 
-    // sqlite3_prepare_v3 stops at the first NUL even with an explicit length.
     if (sql.size && memchr(sql.data, 0, sql.size))
         return enif_make_badarg(env);
 
