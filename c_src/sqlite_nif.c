@@ -438,7 +438,94 @@ sqlite_nif_finalize(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     return finalize_stmt(env, stmt);
 }
 
-// TODO refactor
+static ERL_NIF_TERM
+bind_row(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_NIF_TERM row)
+{
+    for (size_t i = 0; i < types->size; i++)
+    {
+        ERL_NIF_TERM value;
+        if (!enif_get_list_cell(env, row, &value, &row))
+            return enif_make_badarg(env);
+
+        int index = (int)i + 1;
+        int rc;
+        int type = enif_is_identical(value, am_nil) ? SQLITE_NULL : types->data[i];
+        switch (type)
+        {
+        case SQLITE_NULL:
+            rc = sqlite3_bind_null(stmt->sqlite, index);
+            break;
+
+        case SQLITE_INTEGER:
+        {
+            ErlNifSInt64 integer;
+            if (!enif_get_int64(env, value, &integer))
+                return enif_make_badarg(env);
+
+            rc = sqlite3_bind_int64(stmt->sqlite, index, integer);
+            break;
+        }
+
+        case SQLITE_FLOAT:
+        {
+            double number;
+            if (!enif_get_double(env, value, &number))
+                return enif_make_badarg(env);
+
+            rc = sqlite3_bind_double(stmt->sqlite, index, number);
+            break;
+        }
+
+        case SQLITE_TEXT:
+        case SQLITE_BLOB:
+        {
+            ErlNifBinary bin;
+            if (!enif_inspect_binary(env, value, &bin))
+                return enif_make_badarg(env);
+
+            if (type == SQLITE_TEXT)
+                rc = sqlite3_bind_text64(stmt->sqlite, index, (char *)bin.data, bin.size, SQLITE_TRANSIENT, SQLITE_UTF8);
+            else
+                rc = sqlite3_bind_blob64(stmt->sqlite, index, bin.data, bin.size, SQLITE_TRANSIENT);
+            break;
+        }
+
+        default:
+            return enif_make_badarg(env);
+        }
+
+        if (rc != SQLITE_OK)
+            return make_stmt_error(env, stmt, rc);
+    }
+
+    return enif_is_empty_list(env, row) ? am_ok : enif_make_badarg(env);
+}
+
+static ERL_NIF_TERM
+insert_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_NIF_TERM rows)
+{
+    ERL_NIF_TERM row;
+    while (enif_get_list_cell(env, rows, &row, &rows))
+    {
+        ERL_NIF_TERM bound = bind_row(env, stmt, types, row);
+        if (!enif_is_identical(bound, am_ok))
+        {
+            sqlite3_reset(stmt->sqlite);
+            return bound;
+        }
+
+        int rc = sqlite3_step(stmt->sqlite);
+        if (rc != SQLITE_DONE)
+            return reset_after_error(env, stmt, rc);
+
+        rc = sqlite3_reset(stmt->sqlite);
+        if (rc != SQLITE_OK)
+            return make_stmt_error(env, stmt, rc);
+    }
+
+    return enif_is_empty_list(env, rows) ? am_done : enif_make_badarg(env);
+}
+
 static ERL_NIF_TERM
 sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
@@ -447,101 +534,20 @@ sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return make_badarg(env, argv[0]);
 
     int stmt_param_count = sqlite3_bind_parameter_count(stmt->sqlite);
-    int types_array[stmt_param_count];
+    ErlNifBinary types;
+    if (!enif_inspect_binary(env, argv[1], &types) || types.size != (size_t)stmt_param_count)
+        return enif_make_badarg(env);
 
-    ERL_NIF_TERM types = argv[1];
-    ERL_NIF_TERM rows = argv[2];
-    ERL_NIF_TERM head, tail;
+    if (enif_is_empty_list(env, argv[2]))
+        return am_done;
 
-    // process types
-    for (int i = 0; i < stmt_param_count; i++)
-    {
-        int type;
-        enif_get_list_cell(env, types, &head, &tail);
-        enif_get_int(env, head, &type);
-        types_array[i] = type;
-        types = tail;
-    }
+    // Copy any execution error before clearing the last or partially bound row.
+    ERL_NIF_TERM result = insert_rows(env, stmt, &types, argv[2]);
+    int rc = sqlite3_clear_bindings(stmt->sqlite);
+    if (rc != SQLITE_OK && enif_is_identical(result, am_done))
+        return make_stmt_error(env, stmt, rc);
 
-    int rc;
-
-    // process rows
-    while (enif_get_list_cell(env, rows, &head, &tail))
-    {
-        // TODO dont lose rc
-        // TODO move below
-        sqlite3_reset(stmt->sqlite);
-
-        // bind row
-        for (int i = 1; i <= stmt_param_count; i++)
-        {
-            ERL_NIF_TERM param;
-
-            if (!enif_get_list_cell(env, head, &param, &head))
-                return make_badarg(env, head);
-
-            if (enif_is_identical(param, am_nil))
-            {
-                rc = sqlite3_bind_null(stmt->sqlite, i);
-            }
-            else
-            {
-                switch (types_array[i - 1])
-                {
-                case SQLITE_INTEGER:
-                {
-                    ErlNifSInt64 i64;
-                    if (!enif_get_int64(env, param, &i64))
-                        return make_badarg(env, param);
-
-                    rc = sqlite3_bind_int64(stmt->sqlite, i, i64);
-                    break;
-                }
-
-                case SQLITE_FLOAT:
-                {
-                    double f64;
-                    if (!enif_get_double(env, param, &f64))
-                        return make_badarg(env, param);
-
-                    rc = sqlite3_bind_double(stmt->sqlite, i, f64);
-                    break;
-                }
-
-                case SQLITE_TEXT:
-                {
-                    ErlNifBinary text;
-                    if (!enif_inspect_binary(env, param, &text))
-                        return make_badarg(env, param);
-
-                    rc = sqlite3_bind_text(stmt->sqlite, i, (char *)text.data, text.size, SQLITE_TRANSIENT);
-                    break;
-                }
-
-                case SQLITE_BLOB:
-                {
-                    ErlNifBinary blob;
-                    if (!enif_inspect_binary(env, param, &blob))
-                        return make_badarg(env, param);
-
-                    rc = sqlite3_bind_blob(stmt->sqlite, i, (char *)blob.data, blob.size, SQLITE_TRANSIENT);
-                    break;
-                }
-                }
-            }
-
-            if (rc != SQLITE_OK)
-                return enif_make_int(env, rc);
-        }
-
-        rc = sqlite3_step(stmt->sqlite);
-        if (rc != SQLITE_DONE)
-            return enif_make_int(env, rc);
-
-        rows = tail;
-    }
-
-    return am_done;
+    return result;
 }
 
 static ERL_NIF_TERM
