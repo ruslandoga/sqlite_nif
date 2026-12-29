@@ -800,7 +800,10 @@ defmodule SQLiteNIF do
   @spec errmsg(db | stmt) :: String.t() | nil
   defp errmsg(_db_or_stmt), do: :erlang.nif_error(:undef)
 
+  # An explicit size lets the VM put the result on the heap when it fits
+  # in 64 bytes including the NUL. Let the NIF flatten longer strings.
   @compile inline: [c_str: 1]
+  defp c_str(b) when is_binary(b) and byte_size(b) < 64, do: <<b::binary-size(byte_size(b)), 0>>
   defp c_str(b) when is_binary(b), do: [b, 0]
 
   defp c_str(v) do
