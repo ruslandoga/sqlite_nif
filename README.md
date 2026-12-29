@@ -1,13 +1,5 @@
 Just a bunch of SQLite NIFs.
 
-`open/2`, `prepare/2`, `prepare/3` and `fetch_all/1` return `{:ok, value}` on success.
-Other operations have their own success results, such as `:ok` for `close/1`
-and `{:row, row}` or `:done` for `step/1`.
-
-SQLite failures return `{:error, %SQLiteNIF.Error{code: code, message: message}}`.
-Check each result before continuing. Invalid arguments raise an exception.
-There are no separate bang functions.
-
 ```elixir
 Mix.install([{:sqlite_nif, github: "ruslandoga/sqlite_nif"}], force: true)
 
