@@ -223,8 +223,7 @@ sqlite_nif_bind_text(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_inspect_binary(env, argv[2], &text))
         return make_badarg(env, argv[2]);
 
-    // TODO can be something other than SQLITE_TRANSIENT?
-    int rc = sqlite3_bind_text(stmt->sqlite, idx, (char *)text.data, text.size, SQLITE_TRANSIENT);
+    int rc = sqlite3_bind_text64(stmt->sqlite, idx, (char *)text.data, text.size, SQLITE_TRANSIENT, SQLITE_UTF8);
     return enif_make_int(env, rc);
 }
 
@@ -243,8 +242,7 @@ sqlite_nif_bind_blob(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_inspect_binary(env, argv[2], &blob))
         return make_badarg(env, argv[2]);
 
-    // TODO can be something other than SQLITE_TRANSIENT?
-    int rc = sqlite3_bind_blob(stmt->sqlite, idx, (char *)blob.data, blob.size, SQLITE_TRANSIENT);
+    int rc = sqlite3_bind_blob64(stmt->sqlite, idx, blob.data, blob.size, SQLITE_TRANSIENT);
     return enif_make_int(env, rc);
 }
 
@@ -839,7 +837,9 @@ static ErlNifFunc nif_funcs[] = {
     {"bind_parameter_index_nif", 2, sqlite_nif_bind_parameter_index, 0},
     {"bind_parameter_name", 2, sqlite_nif_bind_parameter_name, 0},
     {"bind_text_nif", 3, sqlite_nif_bind_text, 0},
+    {"dirty_cpu_bind_text_nif", 3, sqlite_nif_bind_text, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"bind_blob_nif", 3, sqlite_nif_bind_blob, 0},
+    {"dirty_cpu_bind_blob_nif", 3, sqlite_nif_bind_blob, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"bind_integer_nif", 3, sqlite_nif_bind_integer, 0},
     {"bind_float_nif", 3, sqlite_nif_bind_float, 0},
     {"bind_null_nif", 2, sqlite_nif_bind_null, 0},

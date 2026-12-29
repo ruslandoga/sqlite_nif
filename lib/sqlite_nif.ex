@@ -211,8 +211,12 @@ defmodule SQLiteNIF do
   @spec bind_parameter_name(stmt, integer) :: String.t() | nil
   def bind_parameter_name(_stmt, _idx), do: :erlang.nif_error(:undef)
 
+  @dirty_bind_bytes 1024 * 1024
+
   @doc """
   Binds a text value to a prepared statement.
+
+  Values of 1 MiB or larger are copied on a dirty CPU scheduler.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
@@ -226,14 +230,21 @@ defmodule SQLiteNIF do
 
   """
   @spec bind_text(stmt, integer, String.t()) :: :ok | error
+  def bind_text(stmt, index, text) when byte_size(text) >= @dirty_bind_bytes do
+    status(dirty_cpu_bind_text_nif(stmt, index, text), stmt)
+  end
+
   def bind_text(stmt, index, text) do
     status(bind_text_nif(stmt, index, text), stmt)
   end
 
   defp bind_text_nif(_stmt, _index, _text), do: :erlang.nif_error(:undef)
+  defp dirty_cpu_bind_text_nif(_stmt, _index, _text), do: :erlang.nif_error(:undef)
 
   @doc """
   Binds a blob value to a prepared statement.
+
+  Values of 1 MiB or larger are copied on a dirty CPU scheduler.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
@@ -242,11 +253,16 @@ defmodule SQLiteNIF do
 
   """
   @spec bind_blob(stmt, integer, binary) :: :ok | error
+  def bind_blob(stmt, index, blob) when byte_size(blob) >= @dirty_bind_bytes do
+    status(dirty_cpu_bind_blob_nif(stmt, index, blob), stmt)
+  end
+
   def bind_blob(stmt, index, blob) do
     status(bind_blob_nif(stmt, index, blob), stmt)
   end
 
   defp bind_blob_nif(_stmt, _index, _blob), do: :erlang.nif_error(:undef)
+  defp dirty_cpu_bind_blob_nif(_stmt, _index, _blob), do: :erlang.nif_error(:undef)
 
   @doc """
   Binds an integer value to a prepared statement.

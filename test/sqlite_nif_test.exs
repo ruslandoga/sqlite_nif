@@ -361,6 +361,32 @@ defmodule SQLiteNIFTest do
       {:ok, db: db, stmt: stmt}
     end
 
+    test "text and blob bindings preserve bytes and types across the scheduler cutoff", %{
+      stmt: stmt
+    } do
+      cutoff = 1024 * 1024
+
+      for size <- [cutoff - 1, cutoff, cutoff + 1, 0] do
+        value = :binary.copy(<<0>>, size)
+        assert :ok = SQLiteNIF.bind_text(stmt, 3, value)
+        assert :ok = SQLiteNIF.bind_blob(stmt, 4, value)
+
+        assert {:ok, [[nil, nil, ^value, ^value, nil, "text", "blob"]]} =
+                 SQLiteNIF.fetch_all(stmt)
+      end
+    end
+
+    test "large bindings preserve SQLite errors and argument errors", %{stmt: stmt} do
+      value = :binary.copy("x", 1024 * 1024)
+
+      for bind <- [&SQLiteNIF.bind_text/3, &SQLiteNIF.bind_blob/3] do
+        assert {:error, %SQLiteNIF.Error{code: 25, message: "column index out of range"}} =
+                 bind.(stmt, 6, value)
+
+        assert_raise ArgumentError, fn -> bind.(stmt, :first, value) end
+      end
+    end
+
     property "preserves bound values and distinguishes text from blobs", %{stmt: stmt} do
       row = sqlite_row([sqlite_integer(), float(), one_of([string(:utf8), binary()]), binary()])
 
