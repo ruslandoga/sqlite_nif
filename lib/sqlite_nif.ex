@@ -301,7 +301,11 @@ defmodule SQLiteNIF do
   defp bind_null_nif(_stmt, _index), do: :erlang.nif_error(:undef)
 
   @doc """
-  Resets a prepared statement using [sqlite3_reset()](https://www.sqlite.org/c3ref/reset.html)
+  Rewinds a prepared statement using [sqlite3_reset()](https://www.sqlite.org/c3ref/reset.html).
+
+  If you stop after a `RETURNING` row, SQLite may first report a failed write
+  during reset. Even when `reset/1` returns `{:error, error}`, the statement is
+  ready to run again and retains its bindings.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
@@ -313,12 +317,18 @@ defmodule SQLiteNIF do
       {:row, ["answer"]}
 
   """
-  @spec reset(stmt) :: :ok
-  def reset(_stmt), do: :erlang.nif_error(:undef)
+  @spec reset(stmt) :: :ok | error
+  def reset(stmt), do: cleanup_result(reset_nif(stmt))
+
+  defp reset_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Releases the prepared statement and its reference to the connection.
   Other outstanding statements on the same connection remain usable.
+
+  Finalizing an unfinished write can return `{:error, error}`. The statement
+  is finalized even then. Calling `finalize/1` again returns `:ok`. Garbage
+  collection also finalizes statements, but cannot report errors to you.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT ?")
@@ -326,11 +336,21 @@ defmodule SQLiteNIF do
       :ok
 
   """
-  @spec finalize(stmt) :: :ok
-  def finalize(_stmt), do: :erlang.nif_error(:undef)
+  @spec finalize(stmt) :: :ok | error
+  def finalize(stmt), do: cleanup_result(finalize_nif(stmt))
+
+  defp finalize_nif(_stmt), do: :erlang.nif_error(:undef)
+
+  defp cleanup_result(:ok), do: :ok
+  defp cleanup_result({:error, rc, message}), do: error(rc, message)
 
   @doc """
   Executes a prepared statement once.
+
+  A write with `RETURNING` can produce a row before the write succeeds.
+  Keep stepping until `:done` confirms statement completion or you receive
+  an error. If you stop early, check the result of `reset/1` or `finalize/1`.
+  In an explicit transaction, you must also check the result of `COMMIT`.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1")
@@ -340,30 +360,21 @@ defmodule SQLiteNIF do
 
   """
   @spec step(stmt) :: {:row, row} | :done | error
-  def step(stmt) do
-    case step_nif(stmt) do
-      row when is_list(row) -> {:row, row}
-      101 = _SQLITE_DONE -> :done
-      rc -> error(rc, errmsg(stmt))
-    end
-  end
+  def step(stmt), do: step_result(step_nif(stmt))
 
   defp step_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc "Same as `step/1` but runs on a regular scheduler."
   @spec unsafe_step(stmt) :: {:row, row} | :done | error
-  def unsafe_step(stmt) do
-    case unsafe_step_nif(stmt) do
-      row when is_list(row) -> {:row, row}
-      101 = _SQLITE_DONE -> :done
-      rc -> error(rc, errmsg(stmt))
-    end
-  end
+  def unsafe_step(stmt), do: step_result(unsafe_step_nif(stmt))
 
   defp unsafe_step_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Executes a prepared statement `count` times.
+  Steps a prepared statement up to `count` times.
+
+  Only `{:done, rows}` confirms statement completion. After `{:rows, rows}`,
+  keep stepping or check the result of `reset/1` or `finalize/1`.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "select 1")
@@ -372,25 +383,20 @@ defmodule SQLiteNIF do
 
   """
   @spec step(stmt, non_neg_integer) :: {:rows | :done, [row]} | error
-  def step(stmt, count) do
-    case dirty_io_step_nif(stmt, count) do
-      {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> error(rc, errmsg(stmt))
-    end
-  end
+  def step(stmt, count), do: step_result(dirty_io_step_nif(stmt, count))
 
   defp dirty_io_step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
 
   @doc "Same as `step/2` but runs on a regular scheduler."
   @spec unsafe_step(stmt, non_neg_integer) :: {:rows | :done, [row]} | error
-  def unsafe_step(stmt, count) do
-    case step_nif(stmt, count) do
-      {tag, rows} -> {tag, :lists.reverse(rows)}
-      rc -> error(rc, errmsg(stmt))
-    end
-  end
+  def unsafe_step(stmt, count), do: step_result(step_nif(stmt, count))
 
   defp step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
+
+  defp step_result(:done), do: :done
+  defp step_result(row) when is_list(row), do: {:row, row}
+  defp step_result({tag, rows}), do: {tag, :lists.reverse(rows)}
+  defp step_result({:error, rc, message}), do: error(rc, message)
 
   @doc """
   Causes any pending operation to stop at its earliest opportunity.
@@ -427,7 +433,7 @@ defmodule SQLiteNIF do
   def fetch_all(stmt) do
     case dirty_io_fetch_all_nif(stmt) do
       rows when is_list(rows) -> {:ok, :lists.reverse(rows)}
-      rc -> error(rc, errmsg(stmt))
+      {:error, rc, message} -> error(rc, message)
     end
   end
 
