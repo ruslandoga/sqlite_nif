@@ -15,16 +15,19 @@ Mix.install([{:sqlite_nif, github: "ruslandoga/sqlite_nif"}], force: true)
   )
   """)
 
-:ok = SQLiteNIF.bind_text(stmt, SQLiteNIF.bind_parameter_index(stmt, ":database"), "ClickHouse")
-:ok = SQLiteNIF.bind_float(stmt, SQLiteNIF.bind_parameter_index(stmt, ":pi"), 3.14159)
+database = "ClickHouse"
+pi = 3.14159
 day = Date.to_iso8601(~D[2025-03-14])
+
+:ok = SQLiteNIF.bind_text(stmt, SQLiteNIF.bind_parameter_index(stmt, ":database"), database)
+:ok = SQLiteNIF.bind_float(stmt, SQLiteNIF.bind_parameter_index(stmt, ":pi"), pi)
 :ok = SQLiteNIF.bind_text(stmt, SQLiteNIF.bind_parameter_index(stmt, ":day"), day)
 
 {:ok, rows} = SQLiteNIF.fetch_all(stmt)
 :ok = SQLiteNIF.finalize(stmt)
 :ok = SQLiteNIF.close(db)
 
-# Example output on 2025-06-05
+# Example output
 IO.inspect(rows)
 # [
 #   [112, "Hello, ClickHouse!", "2025-06-05", -1.0],
