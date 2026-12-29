@@ -1,5 +1,9 @@
 ## Agent skills
 
+### Documentation
+
+Keep explanations in the PR description. Add documentation to source files only when the user asks for it.
+
 ### Issue tracker
 
 Use GitHub Issues for specs and tickets. Follow [the tracker guide](docs/agents/issue-tracker.md) when reading, publishing, or linking issues.
