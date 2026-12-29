@@ -1,13 +1,6 @@
 defmodule SQLiteNIF do
   @moduledoc """
   SQLite bindings for Elixir.
-
-  SQLite failures return `{:error, %SQLiteNIF.Error{}}`. Check each result before
-  continuing, especially when starting or committing a transaction. Callers
-  can match on the SQLite error code or raise the returned exception.
-
-  Invalid arguments, including a closed connection or a finalized statement
-  where a live handle is required, raise exceptions.
   """
 
   @type db :: reference
