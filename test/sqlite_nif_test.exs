@@ -258,6 +258,81 @@ defmodule SQLiteNIFTest do
     end
   end
 
+  describe "deferred foreign key violation after a RETURNING row" do
+    setup do
+      {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+
+      :ok =
+        SQLiteNIF.exec(db, """
+        pragma foreign_keys = on;
+        create table parent(id integer primary key);
+        create table child(pid references parent(id) deferrable initially deferred);
+        """)
+
+      {:ok, stmt} = SQLiteNIF.prepare(db, "insert into child values (?) returning pid")
+      :ok = SQLiteNIF.bind_integer(stmt, 1, 2)
+      assert {:row, [2]} = SQLiteNIF.step(stmt)
+      {:ok, db: db, stmt: stmt}
+    end
+
+    test "step/1 reports the error once and automatically resets", %{db: db, stmt: stmt} do
+      assert {:error, %SQLiteNIF.Error{code: 19, message: "FOREIGN KEY constraint failed"}} =
+               SQLiteNIF.step(stmt)
+
+      assert :ok = SQLiteNIF.reset(stmt)
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "reset/1 reports the error and preserves bindings for reuse", %{db: db, stmt: stmt} do
+      assert {:error, %SQLiteNIF.Error{code: 19, message: "FOREIGN KEY constraint failed"}} =
+               SQLiteNIF.reset(stmt)
+
+      assert :ok = SQLiteNIF.exec(db, "insert into parent values (2)")
+      assert {:row, [2]} = SQLiteNIF.step(stmt)
+      assert :done = SQLiteNIF.step(stmt)
+      assert prepare_fetch_all(db, "select pid from child") == [[2]]
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "finalize/1 reports the error and leaves the statement finalized", %{db: db, stmt: stmt} do
+      assert {:error, %SQLiteNIF.Error{code: 19, message: "FOREIGN KEY constraint failed"}} =
+               SQLiteNIF.finalize(stmt)
+
+      assert_raise ArgumentError, fn -> SQLiteNIF.step(stmt) end
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert prepare_fetch_all(db, "select pid from child") == []
+      assert :ok = SQLiteNIF.close(db)
+    end
+  end
+
+  for cleanup <- [:reset, :finalize] do
+    @tag :tmp_dir
+    test "#{cleanup}/1 reports a reader blocking commit after a RETURNING row", %{tmp_dir: dir} do
+      path = Path.join(dir, "busy.db")
+      {:ok, writer} = SQLiteNIF.open(path, [:readwrite, :create])
+      assert [["delete"]] = prepare_fetch_all(writer, "pragma journal_mode = delete")
+      :ok = SQLiteNIF.exec(writer, "create table t(v)")
+      {:ok, reader} = SQLiteNIF.open(path, [:readonly])
+      :ok = SQLiteNIF.exec(reader, "begin; select v from t")
+
+      {:ok, stmt} = SQLiteNIF.prepare(writer, "insert into t values (1) returning v")
+      assert {:row, [1]} = SQLiteNIF.step(stmt)
+
+      assert {:error, %SQLiteNIF.Error{code: 5, message: "database is locked"}} =
+               SQLiteNIF.unquote(cleanup)(stmt)
+
+      assert :ok = SQLiteNIF.close(reader)
+      assert :ok = SQLiteNIF.finalize(stmt)
+      assert :ok = SQLiteNIF.close(writer)
+
+      {:ok, db} = SQLiteNIF.open(path, [:readonly])
+      assert prepare_fetch_all(db, "select v from t") == []
+      assert :ok = SQLiteNIF.close(db)
+    end
+  end
+
   property "named parameters get one binding per distinct name in order of first use" do
     {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
     name = member_of(~w(:x :y @x $x))
