@@ -452,78 +452,20 @@ defmodule SQLiteNIF do
   defp dirty_io_fetch_all_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Executes one prepared statement for each row of parameter values, in order.
+  Executes the statement once per row, in order. It must have no result columns.
 
-  Use a statement with no result columns, such as an `INSERT`, `UPDATE` or
-  `DELETE`. For a write with `RETURNING`, bind the values and call `step/1`
-  until it returns `:done` or an error.
+  Pass one type and value per parameter slot. Use `nil` for SQL NULL.
+  Invalid arguments raise `ArgumentError` before any bindings change.
 
-  Every nonempty batch, even a single row, requires an explicit transaction
-  on the statement's connection. In autocommit mode, a valid nonempty batch
-  raises `ArgumentError` before changing bindings or writing any rows.
-
-  Replace `insert_all/3` with `exec_each/3` using the same arguments.
-  If you previously used autocommit, use `exec/2` to run `BEGIN` or
-  `BEGIN IMMEDIATE` before the call and `COMMIT` after `:done`. Check both
-  results. An outermost `SAVEPOINT` also qualifies. If processes share the
-  connection, coordinate access for the entire transaction.
-
-  Supply one type and one value per bind parameter slot, in index order
-  (see `bind_parameter_count/1`). Use `:integer` for signed 64-bit integers,
-  `:float` for floats, and `:text` or `:blob` for binaries. Any type accepts
-  `nil` as SQL NULL.
-
-  Invalid arguments raise `ArgumentError` before any bindings change or rows
-  are written. An empty batch checks the statement and types, preserves
-  existing bindings and returns `:done` without requiring a transaction.
-  For a statement with no parameters, pass `[]` as the types and one empty
-  list per execution. For example, `exec_each(stmt, [], [[], []])` runs twice.
-
-  Once execution starts, `exec_each/3` resets the statement after each row
-  and clears all bindings when the batch ends, even on failure. You can bind
-  new values immediately. If execution and cleanup both fail, you receive
-  the first error.
-
-  A SQLite error can leave earlier changes in the transaction. If a batch
-  or the commit fails, roll back any transaction that SQLite left open.
-  The `after` block preserves the original failure and also runs if an
-  invalid argument raises.
-
-      iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
-      iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT UNIQUE)")
-      iex> {:ok, insert} = SQLiteNIF.prepare(db, "INSERT INTO users (name) VALUES (?)")
-      iex> insert_names = fn rows ->
-      ...>   with :ok <- SQLiteNIF.exec(db, "BEGIN IMMEDIATE") do
-      ...>     try do
-      ...>       with :done <- SQLiteNIF.exec_each(insert, [:text], rows) do
-      ...>         SQLiteNIF.exec(db, "COMMIT")
-      ...>       end
-      ...>     after
-      ...>       if SQLiteNIF.get_autocommit(db) == 0 do
-      ...>         SQLiteNIF.exec(db, "ROLLBACK")
-      ...>       end
-      ...>     end
-      ...>   end
-      ...> end
-      iex> :ok = insert_names.([["Alice"], ["Bob"]])
-      iex> insert_names.([["Carol"], ["Alice"]])
-      {:error, %SQLiteNIF.Error{code: 19, message: "UNIQUE constraint failed: users.name"}}
-      iex> SQLiteNIF.get_autocommit(db)
-      1
-      iex> {:ok, query} = SQLiteNIF.prepare(db, "SELECT name FROM users ORDER BY name")
-      iex> SQLiteNIF.fetch_all(query)
-      {:ok, [["Alice"], ["Bob"]]}
-
-  For a write with `RETURNING`, read the result and check statement completion.
+  Nonempty batches require an explicit transaction. Check the commit result
+  after `:done`. On failure, roll back any transaction still open.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
       iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT)")
-      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "INSERT INTO users VALUES (?) RETURNING rowid")
-      iex> :ok = SQLiteNIF.bind_text(stmt, 1, "Alice")
-      iex> SQLiteNIF.step(stmt)
-      {:row, [1]}
-      iex> SQLiteNIF.step(stmt)
-      :done
+      iex> {:ok, stmt} = SQLiteNIF.prepare(db, "INSERT INTO users VALUES (?)")
+      iex> :ok = SQLiteNIF.exec(db, "BEGIN")
+      iex> :done = SQLiteNIF.exec_each(stmt, [:text], [["Alice"], ["Bob"]])
+      iex> :ok = SQLiteNIF.exec(db, "COMMIT")
 
   """
   @spec exec_each(stmt, [:integer | :float | :text | :blob], [row]) :: :done | error

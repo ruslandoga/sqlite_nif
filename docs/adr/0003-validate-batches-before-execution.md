@@ -8,6 +8,5 @@ row and parameter without including the value.
 The statement must have no result columns. Waiting for the first result row
 to detect `RETURNING` would let SQLite start the write before we reject it.
 
-SQLite can still reject a valid row during execution. After validation,
-`exec_each/3` checks that every nonempty batch runs in an
+Nonempty batches also require an
 [explicit transaction](0004-require-explicit-transactions-for-batches.md).
