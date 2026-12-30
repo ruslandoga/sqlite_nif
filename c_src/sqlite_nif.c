@@ -11,6 +11,7 @@ static ERL_NIF_TERM am_true;
 static ERL_NIF_TERM am_false;
 static ERL_NIF_TERM am_system_error;
 static ERL_NIF_TERM am_badarg;
+static ERL_NIF_TERM am_autocommit;
 static ERL_NIF_TERM am_done;
 static ERL_NIF_TERM am_rows;
 
@@ -91,6 +92,7 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     am_false = enif_make_atom(env, "false");
     am_system_error = enif_make_atom(env, "system_error");
     am_badarg = enif_make_atom(env, "badarg");
+    am_autocommit = enif_make_atom(env, "autocommit");
     am_done = enif_make_atom(env, "done");
     am_rows = enif_make_atom(env, "rows");
 
@@ -516,7 +518,7 @@ bind_row(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_N
 }
 
 static ERL_NIF_TERM
-insert_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_NIF_TERM rows)
+exec_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_NIF_TERM rows)
 {
     ERL_NIF_TERM row;
     while (enif_get_list_cell(env, rows, &row, &rows))
@@ -541,7 +543,7 @@ insert_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ER
 }
 
 static ERL_NIF_TERM
-sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
+sqlite_nif_exec_each(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
     sqlite_nif_stmt *stmt;
     if (!get_live_stmt(env, argv[0], &stmt))
@@ -555,8 +557,11 @@ sqlite_nif_insert_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (enif_is_empty_list(env, argv[2]))
         return am_done;
 
+    if (sqlite3_get_autocommit(stmt->db->sqlite))
+        return am_autocommit;
+
     // Copy any execution error before clearing the last or partially bound row.
-    ERL_NIF_TERM result = insert_rows(env, stmt, &types, argv[2]);
+    ERL_NIF_TERM result = exec_rows(env, stmt, &types, argv[2]);
     int rc = sqlite3_clear_bindings(stmt->sqlite);
     if (rc != SQLITE_OK && enif_is_identical(result, am_done))
         return make_stmt_error(env, stmt, rc);
@@ -872,7 +877,7 @@ static ErlNifFunc nif_funcs[] = {
     {"interrupt", 1, sqlite_nif_interrupt, 0},
 
     {"dirty_io_fetch_all_nif", 1, sqlite_nif_fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"dirty_io_insert_all_nif", 3, sqlite_nif_insert_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"dirty_io_exec_each_nif", 3, sqlite_nif_exec_each, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
     {"column_count", 1, sqlite_nif_column_count, 0},
     {"column_name", 2, sqlite_nif_column_name, 0},

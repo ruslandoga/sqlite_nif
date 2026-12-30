@@ -609,7 +609,7 @@ defmodule SQLiteNIFTest do
     assert :ok = SQLiteNIF.close(db)
   end
 
-  describe "insert_all/3" do
+  describe "exec_each/3" do
     setup do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
       :ok = SQLiteNIF.exec(db, "create table test(i integer, f real, txt text, bin blob) strict")
@@ -630,7 +630,7 @@ defmodule SQLiteNIFTest do
       ]
 
       assert :ok = SQLiteNIF.exec(db, "begin immediate")
-      assert :done = SQLiteNIF.insert_all(insert, types, rows)
+      assert :done = SQLiteNIF.exec_each(insert, types, rows)
       assert :ok = SQLiteNIF.exec(db, "commit")
 
       assert prepare_fetch_all(db, "select rowid, * from test order by rowid") == [
@@ -640,6 +640,16 @@ defmodule SQLiteNIFTest do
                [4, nil, nil, nil, nil],
                [5, 3, nil, "a\0b", <<1, 0, 2>>]
              ]
+    end
+
+    test "executes updates in parameter order", %{db: db} do
+      :ok = SQLiteNIF.exec(db, "insert into test(i) values (1)")
+      {:ok, update} = SQLiteNIF.prepare(db, "update test set i = ? where i = ?")
+
+      :ok = SQLiteNIF.exec(db, "begin")
+      assert :done = SQLiteNIF.exec_each(update, [:integer, :integer], [[2, 1], [3, 2]])
+      assert :ok = SQLiteNIF.exec(db, "commit")
+      assert prepare_fetch_all(db, "select i from test") == [[3]]
     end
 
     property "round-trips batches of nullable rows in insertion order", %{db: db} do
@@ -659,7 +669,7 @@ defmodule SQLiteNIFTest do
         assert :ok = SQLiteNIF.exec(db, "begin immediate")
 
         try do
-          assert :done = SQLiteNIF.insert_all(insert, types, rows)
+          assert :done = SQLiteNIF.exec_each(insert, types, rows)
           assert {:ok, ^rows} = SQLiteNIF.fetch_all(select)
         after
           assert :ok = SQLiteNIF.exec(db, "rollback")

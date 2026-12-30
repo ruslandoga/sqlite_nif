@@ -1,4 +1,4 @@
-defmodule SQLiteNIF.InsertAllValidationTest do
+defmodule SQLiteNIF.ExecEachValidationTest do
   use ExUnit.Case
 
   setup do
@@ -11,15 +11,18 @@ defmodule SQLiteNIF.InsertAllValidationTest do
     {:ok, stmt} = SQLiteNIF.prepare(db, "insert into t values (:n, :n)")
 
     for types <- [:integer, [], [:integer, :integer], [:integer | :tail], [:unknown], [1]] do
-      assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, types, []) end
+      assert_raise ArgumentError, fn -> SQLiteNIF.exec_each(stmt, types, []) end
     end
 
-    assert :done = SQLiteNIF.insert_all(stmt, [:integer], [])
-    assert :done = SQLiteNIF.insert_all(stmt, [:integer], [[42]])
+    assert :done = SQLiteNIF.exec_each(stmt, [:integer], [])
+
+    :ok = SQLiteNIF.exec(db, "begin")
+    assert :done = SQLiteNIF.exec_each(stmt, [:integer], [[42]])
+    :ok = SQLiteNIF.exec(db, "commit")
     assert rows(db) == [[42, 42]]
 
     :ok = SQLiteNIF.finalize(stmt)
-    assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, [:integer], []) end
+    assert_raise ArgumentError, fn -> SQLiteNIF.exec_each(stmt, [:integer], []) end
   end
 
   test "counts unused parameter indexes and accepts both signed 64-bit limits", %{db: db} do
@@ -27,16 +30,25 @@ defmodule SQLiteNIF.InsertAllValidationTest do
     min = -0x8000_0000_0000_0000
     max = 0x7FFF_FFFF_FFFF_FFFF
 
-    assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, [:integer], [[1]]) end
-    assert :done = SQLiteNIF.insert_all(stmt, [:integer, :integer], [[nil, min], [nil, max]])
+    assert_raise ArgumentError, ~r/parameter 2: missing type/, fn ->
+      SQLiteNIF.exec_each(stmt, [:integer], [[1]])
+    end
+
+    :ok = SQLiteNIF.exec(db, "begin")
+    assert :done = SQLiteNIF.exec_each(stmt, [:integer, :integer], [[nil, min], [nil, max]])
+    :ok = SQLiteNIF.exec(db, "commit")
     assert rows(db) == [[min, "default"], [max, "default"]]
   end
 
   test "executes a statement with no parameters once per empty row", %{db: db} do
     {:ok, stmt} = SQLiteNIF.prepare(db, "insert into t default values")
 
-    assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, [], [[1]]) end
-    assert :done = SQLiteNIF.insert_all(stmt, [], [[], []])
+    assert_raise ArgumentError, ~r/extra value/, fn -> SQLiteNIF.exec_each(stmt, [], [[1]]) end
+    assert_raise ArgumentError, ~r/transaction/, fn -> SQLiteNIF.exec_each(stmt, [], [[]]) end
+
+    :ok = SQLiteNIF.exec(db, "begin")
+    assert :done = SQLiteNIF.exec_each(stmt, [], [[], []])
+    :ok = SQLiteNIF.exec(db, "commit")
     assert rows(db) == [[nil, "default"], [nil, "default"]]
   end
 
@@ -46,12 +58,14 @@ defmodule SQLiteNIF.InsertAllValidationTest do
     first = [1, "first"]
 
     for batch <- [:invalid, [first | :tail]] do
-      assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, types, batch) end
+      assert_raise ArgumentError, ~r/proper list of rows/, fn ->
+        SQLiteNIF.exec_each(stmt, types, batch)
+      end
     end
 
     for second <- [:invalid, [], [2], [2, "second", nil], [2, "second" | :tail]] do
       assert_raise ArgumentError, ~r/row 2/, fn ->
-        SQLiteNIF.insert_all(stmt, types, [first, second])
+        SQLiteNIF.exec_each(stmt, types, [first, second])
       end
     end
 
@@ -71,7 +85,7 @@ defmodule SQLiteNIF.InsertAllValidationTest do
         ] do
       error =
         assert_raise ArgumentError, ~r/row 2, parameter 2/, fn ->
-          SQLiteNIF.insert_all(stmt, [:text, type], [["first", nil], ["private", value]])
+          SQLiteNIF.exec_each(stmt, [:text, type], [["first", nil], ["private", value]])
         end
 
       refute error.message =~ "private"
@@ -88,13 +102,16 @@ defmodule SQLiteNIF.InsertAllValidationTest do
     :ok = SQLiteNIF.bind_text(stmt, 2, "original")
 
     assert_raise ArgumentError, fn ->
-      SQLiteNIF.insert_all(stmt, types, [[1, "first"], [2, false]])
+      SQLiteNIF.exec_each(stmt, types, [[1, "first"], [2, false]])
     end
 
     assert :done = SQLiteNIF.step(stmt)
     assert rows(db) == [[42, "original"]]
     assert :ok = SQLiteNIF.exec(db, "rollback")
-    assert :done = SQLiteNIF.insert_all(stmt, types, [[3, "retry"]])
+
+    :ok = SQLiteNIF.exec(db, "begin")
+    assert :done = SQLiteNIF.exec_each(stmt, types, [[3, "retry"]])
+    :ok = SQLiteNIF.exec(db, "commit")
     assert rows(db) == [[3, "retry"]]
   end
 
@@ -105,7 +122,7 @@ defmodule SQLiteNIF.InsertAllValidationTest do
       {:ok, stmt} = SQLiteNIF.prepare(db, sql)
 
       for batch <- [[], [[1]]] do
-        assert_raise ArgumentError, fn -> SQLiteNIF.insert_all(stmt, [:integer], batch) end
+        assert_raise ArgumentError, fn -> SQLiteNIF.exec_each(stmt, [:integer], batch) end
       end
     end
 
@@ -116,7 +133,7 @@ defmodule SQLiteNIF.InsertAllValidationTest do
   test "rejecting RETURNING leaves a pending result available to the caller", %{db: db} do
     {:ok, stmt} = SQLiteNIF.prepare(db, "insert into t(a) values (1), (2) returning a")
     assert {:row, [first]} = SQLiteNIF.step(stmt)
-    assert_raise ArgumentError, ~r/RETURNING/, fn -> SQLiteNIF.insert_all(stmt, [], [[]]) end
+    assert_raise ArgumentError, ~r/RETURNING/, fn -> SQLiteNIF.exec_each(stmt, [], [[]]) end
     assert {:row, [second]} = SQLiteNIF.step(stmt)
     assert :done = SQLiteNIF.step(stmt)
     assert Enum.sort([first, second]) == [1, 2]
