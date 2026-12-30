@@ -414,6 +414,9 @@ sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
     for (unsigned int step = 0; step < steps; step++)
     {
+        if (!enif_is_current_process_alive(env))
+            return reset_stmt(env, stmt, am_done);
+
         int rc = sqlite3_step(stmt->sqlite);
         switch (rc)
         {
@@ -523,6 +526,9 @@ exec_rows(ErlNifEnv *env, sqlite_nif_stmt *stmt, const ErlNifBinary *types, ERL_
     ERL_NIF_TERM row;
     while (enif_get_list_cell(env, rows, &row, &rows))
     {
+        if (!enif_is_current_process_alive(env))
+            return reset_stmt(env, stmt, am_done);
+
         ERL_NIF_TERM bound = bind_row(env, stmt, types, row);
         if (!enif_is_identical(bound, am_ok))
         {
@@ -584,6 +590,9 @@ sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
     while (1)
     {
+        if (!enif_is_current_process_alive(env))
+            return reset_stmt(env, stmt, am_done);
+
         int rc = sqlite3_step(stmt->sqlite);
         switch (rc)
         {
