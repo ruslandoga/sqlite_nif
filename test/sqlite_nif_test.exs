@@ -249,6 +249,20 @@ defmodule SQLiteNIFTest do
       assert {:row, [2, "🤷‍♂️"]} = SQLiteNIF.unsafe_step(stmt)
     end
 
+    test "rejects SQL without a statement", %{db: db} do
+      for sql <- ["", "  ", ";", "-- comment", "/* comment */"] do
+        assert_raise ArgumentError, fn -> SQLiteNIF.prepare(db, sql) end
+      end
+
+      assert :ok = SQLiteNIF.close(db)
+    end
+
+    test "accepts SQL with leading comments", %{db: db} do
+      assert {:ok, stmt} = SQLiteNIF.prepare(db, "-- comment\nSELECT 1")
+      assert {:row, [1]} = SQLiteNIF.step(stmt)
+      assert :ok = SQLiteNIF.finalize(stmt)
+    end
+
     test "returns syntax errors and raises for unknown flags", %{db: db} do
       assert {:error, %SQLiteNIF.Error{code: 1, message: message}} =
                SQLiteNIF.prepare(db, "sel 1")
