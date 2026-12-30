@@ -28,6 +28,19 @@ defmodule SQLiteNIFTest do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       assert prepare_fetch_all(db, "pragma database_list") == [[0, "main", ""]]
     end
+
+    @tag :tmp_dir
+    test "rejects a NUL byte without creating the prefix path", %{tmp_dir: dir} do
+      path = Path.join(dir, "prefix.db")
+
+      for suffix <- ["\0", "\0.db"] do
+        assert_raise ArgumentError, fn ->
+          SQLiteNIF.open(path <> suffix, [:readwrite, :create])
+        end
+
+        refute File.exists?(path)
+      end
+    end
   end
 
   describe "db destructor" do
@@ -204,6 +217,27 @@ defmodule SQLiteNIFTest do
     end
   end
 
+  test "prepare and exec reject SQL containing a NUL byte before any write" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+    :ok = SQLiteNIF.exec(db, "create table t(i)")
+
+    insert = "insert into t values (1)"
+
+    for sql <- [
+          "\0" <> insert,
+          insert <> "\0; select 1",
+          insert <> "\0",
+          String.pad_trailing(insert, 64) <> "\0"
+        ] do
+      assert_raise ArgumentError, fn -> SQLiteNIF.prepare(db, sql) end
+      assert_raise ArgumentError, fn -> SQLiteNIF.prepare(db, sql, [:persistent]) end
+      assert_raise ArgumentError, fn -> SQLiteNIF.exec(db, sql) end
+    end
+
+    assert prepare_fetch_all(db, "select * from t") == []
+    assert :ok = SQLiteNIF.close(db)
+  end
+
   describe "prepare/2,3" do
     setup do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
@@ -331,6 +365,24 @@ defmodule SQLiteNIFTest do
       assert prepare_fetch_all(db, "select v from t") == []
       assert :ok = SQLiteNIF.close(db)
     end
+  end
+
+  test "bind_parameter_index rejects parameter names containing a NUL byte" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+
+    for size <- [2, 63, 64] do
+      name = ":" <> String.duplicate("x", size - 1)
+      {:ok, stmt} = SQLiteNIF.prepare(db, "select " <> name)
+
+      for suffix <- ["\0", "\0extra"] do
+        assert_raise ArgumentError, fn -> SQLiteNIF.bind_parameter_index(stmt, name <> suffix) end
+      end
+
+      assert SQLiteNIF.bind_parameter_index(stmt, name) == 1
+      assert :ok = SQLiteNIF.finalize(stmt)
+    end
+
+    assert :ok = SQLiteNIF.close(db)
   end
 
   property "named parameters get one binding per distinct name in order of first use" do
@@ -573,7 +625,8 @@ defmodule SQLiteNIFTest do
         [1, 0.3, "Alice 🤦‍♀️", <<0>>],
         [nil, 3.14, nil, <<1>>],
         [2, nil, "🤷‍♂️ Bob", nil],
-        [nil, nil, nil, nil]
+        [nil, nil, nil, nil],
+        [3, nil, "a\0b", <<1, 0, 2>>]
       ]
 
       assert :ok = SQLiteNIF.exec(db, "begin immediate")
@@ -584,7 +637,8 @@ defmodule SQLiteNIFTest do
                [1, 1, 0.3, "Alice 🤦‍♀️", <<0>>],
                [2, nil, 3.14, nil, <<1>>],
                [3, 2, nil, "🤷‍♂️ Bob", nil],
-               [4, nil, nil, nil, nil]
+               [4, nil, nil, nil, nil],
+               [5, 3, nil, "a\0b", <<1, 0, 2>>]
              ]
     end
 
