@@ -1,5 +1,5 @@
-# Run the same script on both revisions with MIX_ENV=bench mix run bench/insert_all_validation.exs.
-# Time only insert_all/3. Each batch starts with an empty table.
+# MIX_ENV=bench mix run bench/exec_each_validation.exs
+# Time only exec_each/3. Each batch starts with an empty table.
 for {types, columns, row} <- [
       {[:integer, :text], "i integer, t text", fn i -> [i, "name-#{i}"] end},
       {[:integer, :float, :text, :blob], "i integer, f real, t text, b blob",
@@ -14,14 +14,14 @@ for {types, columns, row} <- [
   for count <- [3, 4096, 100_000] do
     rows = Enum.map(1..count, row)
     :ok = SQLiteNIF.exec(db, "begin immediate")
-    :done = SQLiteNIF.insert_all(insert, types, rows)
+    :done = SQLiteNIF.exec_each(insert, types, rows)
     {:ok, ^rows} = SQLiteNIF.fetch_all(query)
     :ok = SQLiteNIF.exec(db, "rollback")
 
     samples =
       for _ <- 1..56 do
         :ok = SQLiteNIF.exec(db, "begin immediate")
-        {ns, :done} = :timer.tc(fn -> SQLiteNIF.insert_all(insert, types, rows) end, :nanosecond)
+        {ns, :done} = :timer.tc(fn -> SQLiteNIF.exec_each(insert, types, rows) end, :nanosecond)
         :ok = SQLiteNIF.exec(db, "rollback")
         ns
       end

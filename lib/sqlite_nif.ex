@@ -452,10 +452,21 @@ defmodule SQLiteNIF do
   defp dirty_io_fetch_all_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Executes a prepared statement once per row. The caller controls the transaction.
+  Executes one prepared statement for each row of parameter values, in order.
 
-  Use a statement with no result columns. For an insert with `RETURNING`,
-  bind the values and call `step/1` until it returns `:done` or an error.
+  Use a statement with no result columns, such as an `INSERT`, `UPDATE` or
+  `DELETE`. For a write with `RETURNING`, bind the values and call `step/1`
+  until it returns `:done` or an error.
+
+  Every nonempty batch, even a single row, requires an explicit transaction
+  on the statement's connection. In autocommit mode, a valid nonempty batch
+  raises `ArgumentError` before changing bindings or writing any rows.
+
+  Replace `insert_all/3` with `exec_each/3` using the same arguments.
+  If you previously used autocommit, use `exec/2` to run `BEGIN` or
+  `BEGIN IMMEDIATE` before the call and `COMMIT` after `:done`. Check both
+  results. An outermost `SAVEPOINT` also qualifies. If processes share the
+  connection, coordinate access for the entire transaction.
 
   Supply one type and one value per bind parameter slot, in index order
   (see `bind_parameter_count/1`). Use `:integer` for signed 64-bit integers,
@@ -463,20 +474,20 @@ defmodule SQLiteNIF do
   `nil` as SQL NULL.
 
   Invalid arguments raise `ArgumentError` before any bindings change or rows
-  are written. An empty batch checks the statement and types and preserves
-  existing bindings. For a statement with no parameters, pass `[]` as the
-  types and one empty list per execution. For example,
-  `insert_all(stmt, [], [[], []])` runs twice.
+  are written. An empty batch checks the statement and types, preserves
+  existing bindings and returns `:done` without requiring a transaction.
+  For a statement with no parameters, pass `[]` as the types and one empty
+  list per execution. For example, `exec_each(stmt, [], [[], []])` runs twice.
 
-  Once execution starts, `insert_all/3` resets the statement after each row
+  Once execution starts, `exec_each/3` resets the statement after each row
   and clears all bindings when the batch ends, even on failure. You can bind
   new values immediately. If execution and cleanup both fail, you receive
   the first error.
 
-  A SQLite error can leave earlier rows in the transaction. Commit only
-  after `:done`. If an insert or the commit fails, roll back any
-  transaction that SQLite left open. The `after` block preserves the original
-  failure and also runs if an invalid argument raises.
+  A SQLite error can leave earlier changes in the transaction. If a batch
+  or the commit fails, roll back any transaction that SQLite left open.
+  The `after` block preserves the original failure and also runs if an
+  invalid argument raises.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
       iex> :ok = SQLiteNIF.exec(db, "CREATE TABLE users (name TEXT UNIQUE)")
@@ -484,7 +495,7 @@ defmodule SQLiteNIF do
       iex> insert_names = fn rows ->
       ...>   with :ok <- SQLiteNIF.exec(db, "BEGIN IMMEDIATE") do
       ...>     try do
-      ...>       with :done <- SQLiteNIF.insert_all(insert, [:text], rows) do
+      ...>       with :done <- SQLiteNIF.exec_each(insert, [:text], rows) do
       ...>         SQLiteNIF.exec(db, "COMMIT")
       ...>       end
       ...>     after
@@ -515,19 +526,27 @@ defmodule SQLiteNIF do
       :done
 
   """
-  @spec insert_all(stmt, [:integer | :float | :text | :blob], [row]) :: :done | error
-  def insert_all(stmt, types, rows) do
+  @spec exec_each(stmt, [:integer | :float | :text | :blob], [row]) :: :done | error
+  def exec_each(stmt, types, rows) do
     if column_count(stmt) != 0 do
       raise ArgumentError,
-            "insert_all/3 requires a statement with no result columns. Use step/1 for RETURNING"
+            "exec_each/3 requires a statement with no result columns. Use step/1 for RETURNING"
     end
 
     codes = encode_types(types, bind_parameter_count(stmt), <<>>)
     validate_rows(rows, types, 1)
 
-    case dirty_io_insert_all_nif(stmt, codes, rows) do
-      :done -> :done
-      {:error, rc, message} -> error(rc, message)
+    case dirty_io_exec_each_nif(stmt, codes, rows) do
+      :done ->
+        :done
+
+      :autocommit ->
+        raise ArgumentError,
+              "exec_each/3 requires an explicit transaction for nonempty batches. " <>
+                "Run BEGIN on the statement's connection first"
+
+      {:error, rc, message} ->
+        error(rc, message)
     end
   end
 
@@ -595,7 +614,7 @@ defmodule SQLiteNIF do
   defp invalid_value(i, j, reason),
     do: raise(ArgumentError, "row #{i}, parameter #{j}: #{reason}")
 
-  defp dirty_io_insert_all_nif(_stmt, _types, _rows), do: :erlang.nif_error(:undef)
+  defp dirty_io_exec_each_nif(_stmt, _types, _rows), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the number of rows changed by the most recent statement.

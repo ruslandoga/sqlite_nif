@@ -1,3 +1,4 @@
+# Historical results from before the rename to exec_each/3.
 # Commit: c4f5c0b33655b5bfca370c2ee719173365a1a7e3
 # Date: Tue Oct  8 14:38:11 +07 2024
 
@@ -80,7 +81,7 @@ inputs = [
     rows: Stream.cycle([[1, "Alice"], [2, "Bob"], [3, "Charlie"]]) |> Enum.take(1000)
   ],
   [
-    path: "./bench/insert_all.db",
+    path: "./bench/exec_each.db",
     flags: [:create, :readwrite, :nomutex],
     create: "create table test(id integer, name text) strict",
     insert: "insert into test(id, name) values(?, ?)",
@@ -88,7 +89,7 @@ inputs = [
     rows: Stream.cycle([[1, "Alice"], [2, "Bob"], [3, "Charlie"]]) |> Enum.take(3)
   ],
   [
-    path: "./bench/insert_all.db",
+    path: "./bench/exec_each.db",
     flags: [:create, :readwrite, :nomutex, :wal],
     create: "create table test(id integer, name text) strict",
     insert: "insert into test(id, name) values(?, ?)",
@@ -99,9 +100,9 @@ inputs = [
 
 Benchee.run(
   %{
-    "insert_all" => fn input ->
+    "exec_each" => fn input ->
       %{insert: insert, types: types, rows: rows} = input
-      :done = SQLiteNIF.insert_all(insert, types, rows)
+      :done = SQLiteNIF.exec_each(insert, types, rows)
     end
   },
   inputs:
