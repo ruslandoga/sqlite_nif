@@ -215,11 +215,14 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return enif_make_int(env, rc);
     }
 
-    if (stmt->sqlite)
+    if (!stmt->sqlite)
     {
-        enif_keep_resource(db);
-        stmt->db = db;
+        enif_release_resource(stmt);
+        return enif_make_badarg(env);
     }
+
+    enif_keep_resource(db);
+    stmt->db = db;
 
     ERL_NIF_TERM stmt_resource = enif_make_resource(env, stmt);
     enif_release_resource(stmt);
