@@ -1,5 +1,9 @@
 Just a bunch of SQLite NIFs.
 
+SQLiteNIF is a low-level library. Use a connection and its prepared statements
+from one process at a time. For concurrent access from multiple processes,
+use [sqlite_pool](https://github.com/ruslandoga/sqlite_pool).
+
 ```elixir
 Mix.install([{:sqlite_nif, github: "ruslandoga/sqlite_nif"}], force: true)
 
