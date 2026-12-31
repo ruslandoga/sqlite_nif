@@ -758,7 +758,12 @@ sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
     const char *name = sqlite3_column_name(stmt->sqlite, idx);
     if (!name)
+    {
+        if (idx < 0 || idx >= sqlite3_column_count(stmt->sqlite))
+            return make_badarg(env, argv[1]);
+
         return enif_raise_exception(env, am_system_error);
+    }
 
     return make_binary(env, (unsigned char *)name, strlen(name));
 }
