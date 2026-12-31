@@ -44,6 +44,28 @@ defmodule SQLitePoolTest do
              SQLitePool.read(pool, sql, %{params | ":x" => nil, ":t" => "", ":b" => {:blob, ""}})
   end
 
+  test "a numbered alias of a named slot reuses the named value", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+    assert {:ok, %{rows: [[42, 42]]}} = SQLitePool.read(pool, "SELECT :id, ?1", %{":id" => 42})
+  end
+
+  test "a cached SQL slice does not retain its source binary", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+    source = String.pad_trailing("SELECT 1", 100) <> :binary.copy("x", 1_000_000)
+    sql = binary_part(source, 0, 100)
+    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, sql)
+
+    stmt =
+      NimblePool.checkout!(pool, :read, fn _, conn ->
+        [{key, stmt, _}] = :ets.lookup(conn.stmts, sql)
+        assert :binary.referenced_byte_size(key) == byte_size(sql)
+        {stmt, :ok}
+      end)
+
+    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, :binary.copy(sql))
+    assert ^stmt = cached_statement(pool, sql)
+  end
+
   test "invalid input and SQLite errors leave the same statement ready for reuse", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
     sql = "SELECT :id, json(:data)"
@@ -203,7 +225,7 @@ defmodule SQLitePoolTest do
              SQLitePool.read(pool, "SELECT name FROM pragma_table_info('items') ORDER BY cid")
   end
 
-  test "rejects positional parameters before caching and identifies missing names", %{path: path} do
+  test "rejects positional slots before caching and identifies missing names", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
 
     for sql <- ["SELECT ?", "SELECT ?1", "SELECT :id, ?3"] do

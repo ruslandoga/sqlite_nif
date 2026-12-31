@@ -83,7 +83,7 @@ defmodule SQLitePool.Conn do
       [] ->
         with {:ok, stmt} <- SQLiteNIF.prepare(conn.db, sql) do
           names = for i <- 1..SQLiteNIF.bind_parameter_count(stmt)//1, do: parameter_name(stmt, i)
-          :ets.insert(conn.stmts, {sql, stmt, names})
+          :ets.insert(conn.stmts, {:binary.copy(sql), stmt, names})
           {:ok, stmt, names}
         end
     end
