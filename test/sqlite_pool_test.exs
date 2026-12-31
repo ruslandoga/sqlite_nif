@@ -147,6 +147,55 @@ defmodule SQLitePoolTest do
     assert_raise ArgumentError, fn -> SQLiteNIF.sql(stmt) end
   end
 
+  test "a reader reports a failed close and can retry after finalization", %{path: path} do
+    assert {:ok, %SQLitePool.Conn{} = conn} = SQLitePool.Conn.open(path)
+    assert {:ok, stmt} = SQLiteNIF.prepare(conn.db, "SELECT 1")
+    assert {:error, %SQLiteNIF.Error{code: 5}} = SQLitePool.Conn.close(conn)
+    assert :ok = SQLiteNIF.finalize(stmt)
+    assert :ok = SQLitePool.Conn.close(conn)
+  end
+
+  test "a borrower cannot change reader settings or attach another database", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+    sql = "SELECT 'a' LIKE 'A'"
+    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, sql)
+    stmt = cached_statement(pool, sql)
+
+    for command <- [
+          "/* setup */ PrAgMa main.case_sensitive_like(ON)",
+          "PRAGMA query_only = OFF",
+          "PRAGMA ignore_check_constraints = 1; SELECT 1",
+          "ATTACH DATABASE ':memory:' AS extra",
+          "DETACH DATABASE extra"
+        ] do
+      assert {:error, %SQLiteNIF.Error{code: 23}} = SQLitePool.read(pool, command)
+    end
+
+    assert {:ok, %{rows: [[1]]}} = Task.await(Task.async(fn -> SQLitePool.read(pool, sql) end))
+    assert ^stmt = cached_statement(pool, sql)
+    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, "PRAGMA query_only")
+
+    assert {:ok, %{rows: [["id"], ["name"]]}} =
+             SQLitePool.read(pool, "SELECT name FROM pragma_table_info('items') ORDER BY cid")
+  end
+
+  test "rejects positional parameters before caching and identifies missing names", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+
+    for sql <- ["SELECT ?", "SELECT ?1", "SELECT :id, ?3"] do
+      assert_raise ArgumentError, ~r/positional/, fn -> SQLitePool.read(pool, sql) end
+    end
+
+    assert_raise ArgumentError, ~r/:id/, fn ->
+      SQLitePool.read(pool, "SELECT :id", %{"id" => 1})
+    end
+
+    assert 1 ==
+             NimblePool.checkout!(pool, :read, fn _, conn ->
+               {:ets.info(conn.stmts, :size), :ok}
+             end)
+  end
+
   defp cached_statement(pool, sql) do
     NimblePool.checkout!(pool, :read, fn _, conn ->
       [{^sql, stmt, _}] = :ets.lookup(conn.stmts, sql)

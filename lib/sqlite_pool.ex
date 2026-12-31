@@ -1,6 +1,7 @@
 defmodule SQLitePool do
   @behaviour NimblePool
   alias SQLitePool.Conn
+  require Logger
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
 
@@ -12,16 +13,16 @@ defmodule SQLitePool do
     unless is_integer(size) and size > 0,
       do: raise(ArgumentError, "expected a positive pool_size")
 
-    with {:ok, dbs} <- open_readers(path, size, []) do
+    with {:ok, readers} <- open_readers(path, size, []) do
       pool_opts =
-        [worker: {__MODULE__, {path, dbs}}, pool_size: size] ++ Keyword.take(opts, [:name])
+        [worker: {__MODULE__, {path, readers}}, pool_size: size] ++ Keyword.take(opts, [:name])
 
       case NimblePool.start_link(pool_opts) do
         {:ok, _} = ok ->
           ok
 
         error ->
-          Enum.each(dbs, &SQLiteNIF.close/1)
+          Enum.each(readers, &close_reader/1)
           error
       end
     end
@@ -44,30 +45,42 @@ defmodule SQLitePool do
     end
   end
 
-  defp open_readers(_path, 0, dbs), do: {:ok, dbs}
+  defp open_readers(_path, 0, readers), do: {:ok, readers}
 
-  defp open_readers(path, count, dbs) do
+  defp open_readers(path, count, readers) do
     case Conn.open(path) do
-      {:ok, db} ->
-        open_readers(path, count - 1, [db | dbs])
+      {:ok, conn} ->
+        open_readers(path, count - 1, [conn | readers])
 
       {:error, _} = error ->
-        Enum.each(dbs, &SQLiteNIF.close/1)
+        Enum.each(readers, &close_reader/1)
         error
     end
   end
 
   @impl true
-  def init_worker({path, [db | rest]}), do: {:ok, Conn.new(db), {path, rest}}
+  def init_worker({path, [conn | rest]}), do: {:ok, with_cache(conn), {path, rest}}
 
   def init_worker({path, []} = state) do
     case Conn.open(path) do
-      {:ok, db} ->
-        {:ok, Conn.new(db), state}
+      {:ok, conn} ->
+        {:ok, with_cache(conn), state}
 
       {:error, error} ->
         NimblePool.cast(self(), {:stop, error})
         raise error
+    end
+  end
+
+  defp with_cache(conn), do: %{conn | stmts: :ets.new(Conn, [:public])}
+
+  defp close_reader(conn) do
+    case Conn.close(conn) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to close SQLite reader: #{Exception.message(error)}")
     end
   end
 
@@ -84,7 +97,7 @@ defmodule SQLitePool do
   @impl true
   def terminate_worker(reason, conn, state) do
     if reason in [:shutdown, :normal, :discard] do
-      Conn.close(conn)
+      close_reader(conn)
     else
       :ets.delete(conn.stmts)
     end

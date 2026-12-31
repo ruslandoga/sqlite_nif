@@ -759,6 +759,12 @@ defmodule SQLiteNIF do
     {:error, %Error{code: rc, message: message || errstr(rc)}}
   end
 
+  @doc false
+  @spec restrict_reader(db) :: :ok | error
+  def restrict_reader(db), do: status(restrict_reader_nif(db), db)
+
+  defp restrict_reader_nif(_db), do: :erlang.nif_error(:undef)
+
   @spec errstr(integer) :: String.t()
   defp errstr(_rc), do: :erlang.nif_error(:undef)
 
