@@ -100,6 +100,23 @@ defmodule SQLitePoolTest do
     assert {:ok, %{rows: [[1, "null"]]}} = SQLitePool.read(pool, sql, %{params | ":id" => 1})
   end
 
+  test "argument errors keep the native frame without its arguments", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+
+    for {sql, function, arity} <- [
+          {"", :prepare_nif, 3},
+          {"SELECT 1e400", :dirty_io_fetch_all_nif, 1}
+        ] do
+      try do
+        SQLitePool.read(pool, sql)
+        flunk("expected ArgumentError")
+      rescue
+        ArgumentError ->
+          assert [{SQLiteNIF, ^function, ^arity, _} | _] = __STACKTRACE__
+      end
+    end
+  end
+
   test "a reader clears partial bindings before raising", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
     sql = "SELECT :first, :second"

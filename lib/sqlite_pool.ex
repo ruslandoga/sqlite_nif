@@ -45,7 +45,7 @@ defmodule SQLitePool do
       try do
         Conn.read(conn, sql, params)
       rescue
-        error in ArgumentError -> {{error, __STACKTRACE__}, :ok}
+        error in ArgumentError -> {{error, prune_args(__STACKTRACE__)}, :ok}
       end
     end
 
@@ -54,6 +54,11 @@ defmodule SQLitePool do
       result -> result
     end
   end
+
+  defp prune_args([{SQLiteNIF, function, args, info} | rest]) when is_list(args),
+    do: [{SQLiteNIF, function, length(args), info} | rest]
+
+  defp prune_args(stack), do: stack
 
   defp open_readers(_path, 0, readers), do: {:ok, readers}
 
