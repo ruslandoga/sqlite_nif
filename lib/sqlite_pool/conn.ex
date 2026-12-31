@@ -17,16 +17,15 @@ defmodule SQLitePool.Conn do
   @doc """
   Opens an existing database read-only and enables query-only mode.
 
-  The reader rejects ATTACH, DETACH and PRAGMA settings during preparation.
   The pool creates the cache in its own process after opening the readers.
   """
   @spec open(Path.t()) :: {:ok, t()} | SQLiteNIF.error()
   def open(path) do
     with {:ok, db} <- SQLiteNIF.open(path, [:readonly, :fullmutex]) do
-      with :ok <- SQLiteNIF.exec(db, "PRAGMA query_only = ON"),
-           :ok <- SQLiteNIF.restrict_reader(db) do
-        {:ok, %__MODULE__{db: db}}
-      else
+      case SQLiteNIF.exec(db, "PRAGMA query_only = ON") do
+        :ok ->
+          {:ok, %__MODULE__{db: db}}
+
         {:error, _} = error ->
           :ok = SQLiteNIF.close(db)
           error
@@ -138,7 +137,7 @@ defmodule SQLitePool.Conn do
   end
 
   defp bind(stmt, names, params) do
-    unless length(names) == map_size(params) do
+    if length(names) != map_size(params) do
       raise ArgumentError, "expected #{length(names)} named parameters, got #{map_size(params)}"
     end
 

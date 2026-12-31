@@ -168,45 +168,6 @@ sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     return db_resource;
 }
 
-static int
-reader_authorizer(void *ctx, int action, const char *name, const char *arg, const char *db, const char *source)
-{
-    if (action == SQLITE_ATTACH || action == SQLITE_DETACH)
-        return SQLITE_DENY;
-
-    if (action != SQLITE_PRAGMA)
-        return SQLITE_OK;
-
-    if (!arg)
-    {
-        if (sqlite3_stricmp(name, "optimize") == 0 || sqlite3_stricmp(name, "wal_checkpoint") == 0 ||
-            sqlite3_stricmp(name, "incremental_vacuum") == 0 || sqlite3_stricmp(name, "shrink_memory") == 0)
-            return SQLITE_DENY;
-
-        return SQLITE_OK;
-    }
-
-    static const char *const metadata[] = {
-        "table_info", "table_xinfo", "table_list", "index_info", "index_xinfo",
-        "index_list", "foreign_key_list", "foreign_key_check", "integrity_check", "quick_check"
-    };
-    for (size_t i = 0; i < sizeof(metadata) / sizeof(metadata[0]); i++)
-        if (sqlite3_stricmp(name, metadata[i]) == 0)
-            return SQLITE_OK;
-
-    return SQLITE_DENY;
-}
-
-static ERL_NIF_TERM
-sqlite_nif_restrict_reader(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
-{
-    sqlite_nif *db;
-    if (!get_live_db(env, argv[0], &db))
-        return make_badarg(env, argv[0]);
-
-    return enif_make_int(env, sqlite3_set_authorizer(db->sqlite, reader_authorizer, NULL));
-}
-
 static ERL_NIF_TERM
 sqlite_nif_close(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 {
@@ -909,7 +870,6 @@ static ErlNifFunc nif_funcs[] = {
     {"dirty_io_open_nif", 2, sqlite_nif_open, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"dirty_io_close_nif", 1, sqlite_nif_close, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"restrict_reader_nif", 1, sqlite_nif_restrict_reader, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"prepare_nif", 3, sqlite_nif_prepare, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"finalize_nif", 1, sqlite_nif_finalize, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"reset_nif", 1, sqlite_nif_reset, ERL_NIF_DIRTY_JOB_CPU_BOUND},

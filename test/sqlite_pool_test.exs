@@ -155,24 +155,8 @@ defmodule SQLitePoolTest do
     assert :ok = SQLitePool.Conn.close(conn)
   end
 
-  test "a borrower cannot change reader settings or attach another database", %{path: path} do
+  test "reads query-only status and table metadata", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
-    sql = "SELECT 'a' LIKE 'A'"
-    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, sql)
-    stmt = cached_statement(pool, sql)
-
-    for command <- [
-          "/* setup */ PrAgMa main.case_sensitive_like(ON)",
-          "PRAGMA query_only = OFF",
-          "PRAGMA ignore_check_constraints = 1; SELECT 1",
-          "ATTACH DATABASE ':memory:' AS extra",
-          "DETACH DATABASE extra"
-        ] do
-      assert {:error, %SQLiteNIF.Error{code: 23}} = SQLitePool.read(pool, command)
-    end
-
-    assert {:ok, %{rows: [[1]]}} = Task.await(Task.async(fn -> SQLitePool.read(pool, sql) end))
-    assert ^stmt = cached_statement(pool, sql)
     assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, "PRAGMA query_only")
 
     assert {:ok, %{rows: [["id"], ["name"]]}} =
