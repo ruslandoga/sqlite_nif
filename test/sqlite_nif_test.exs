@@ -556,6 +556,68 @@ defmodule SQLiteNIFTest do
     assert :ok = SQLiteNIF.close(db)
   end
 
+  test "reused queries return the current columns on the first read after a schema change" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+    :ok = SQLiteNIF.exec(db, "create table t(id integer); insert into t values (2), (1)")
+    sql = "select * from t order by id"
+
+    statements =
+      for _ <- 1..4 do
+        {:ok, stmt} = SQLiteNIF.prepare(db, sql)
+        assert {:ok, [[1], [2]]} = SQLiteNIF.fetch_all(stmt)
+        stmt
+      end
+
+    [single, batch, unsafe_batch, all] = statements
+
+    for {ddl, names} <- [
+          {"alter table t add column color text default 'red'", ["id", "color"]},
+          {"alter table t rename column color to shade", ["id", "shade"]},
+          {"alter table t drop column shade", ["id"]}
+        ] do
+      :ok = SQLiteNIF.exec(db, ddl)
+      rows = prepare_fetch_all(db, sql)
+      [first, second] = rows
+
+      for _ <- 1..2 do
+        assert {:row, ^first} = SQLiteNIF.step(single)
+        assert {:row, ^second} = SQLiteNIF.step(single)
+        assert :done = SQLiteNIF.step(single)
+        assert {:done, ^rows} = SQLiteNIF.step(batch, 3)
+        assert {:done, ^rows} = SQLiteNIF.unsafe_step(unsafe_batch, 3)
+        assert {:ok, ^rows} = SQLiteNIF.fetch_all(all)
+
+        for stmt <- statements do
+          assert SQLiteNIF.column_names(stmt) == names
+          assert SQLiteNIF.column_count(stmt) == length(names)
+        end
+      end
+    end
+
+    for stmt <- statements, do: :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
+  end
+
+  test "empty results preserve columns and completion tags" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+    :ok = SQLiteNIF.exec(db, "create table t(id integer)")
+    {:ok, query} = SQLiteNIF.prepare(db, "select * from t")
+    :ok = SQLiteNIF.exec(db, "alter table t add column color text")
+    {:ok, write} = SQLiteNIF.prepare(db, "delete from t")
+
+    for {stmt, names} <- [{query, ["id", "color"]}, {write, []}] do
+      assert {:ok, []} = SQLiteNIF.fetch_all(stmt)
+      assert SQLiteNIF.column_names(stmt) == names
+      assert SQLiteNIF.column_count(stmt) == length(names)
+      assert {:done, []} = SQLiteNIF.step(stmt, 1)
+      assert {:done, []} = SQLiteNIF.unsafe_step(stmt, 1)
+      assert :done = SQLiteNIF.step(stmt)
+      :ok = SQLiteNIF.finalize(stmt)
+    end
+
+    :ok = SQLiteNIF.close(db)
+  end
+
   describe "step/2" do
     setup do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])

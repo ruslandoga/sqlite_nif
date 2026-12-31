@@ -379,8 +379,11 @@ make_cell(ErlNifEnv *env, sqlite3_stmt *stmt, int idx)
 }
 
 static ERL_NIF_TERM
-make_row(ErlNifEnv *env, sqlite3_stmt *stmt, ERL_NIF_TERM *columns, unsigned int column_count)
+make_row(ErlNifEnv *env, sqlite3_stmt *stmt)
 {
+    unsigned int column_count = sqlite3_column_count(stmt);
+    ERL_NIF_TERM columns[column_count];
+
     for (unsigned int i = 0; i < column_count; i++)
         columns[i] = make_cell(env, stmt, i);
 
@@ -397,11 +400,7 @@ sqlite_nif_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     int rc = sqlite3_step(stmt->sqlite);
 
     if (rc == SQLITE_ROW)
-    {
-        unsigned int column_count = sqlite3_column_count(stmt->sqlite);
-        ERL_NIF_TERM columns[column_count];
-        return make_row(env, stmt->sqlite, columns, column_count);
-    }
+        return make_row(env, stmt->sqlite);
 
     if (rc == SQLITE_DONE)
         return reset_stmt(env, stmt, am_done);
@@ -420,10 +419,6 @@ sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!enif_get_uint(env, argv[1], &steps))
         return make_badarg(env, argv[1]);
 
-    unsigned int column_count = sqlite3_column_count(stmt->sqlite);
-    ERL_NIF_TERM columns[column_count];
-
-    ERL_NIF_TERM row;
     ERL_NIF_TERM rows = enif_make_list(env, 0);
 
     for (unsigned int step = 0; step < steps; step++)
@@ -438,8 +433,7 @@ sqlite_nif_multi_step(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
             return reset_stmt(env, stmt, enif_make_tuple2(env, am_done, rows));
 
         case SQLITE_ROW:
-            row = make_row(env, stmt->sqlite, columns, column_count);
-            rows = enif_make_list_cell(env, row, rows);
+            rows = enif_make_list_cell(env, make_row(env, stmt->sqlite), rows);
             break;
 
         default:
@@ -596,10 +590,6 @@ sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (!get_live_stmt(env, argv[0], &stmt))
         return make_badarg(env, argv[0]);
 
-    int column_count = sqlite3_column_count(stmt->sqlite);
-    ERL_NIF_TERM columns[column_count];
-
-    ERL_NIF_TERM row;
     ERL_NIF_TERM rows = enif_make_list(env, 0);
 
     while (1)
@@ -614,8 +604,7 @@ sqlite_nif_fetch_all(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
             return reset_stmt(env, stmt, rows);
 
         case SQLITE_ROW:
-            row = make_row(env, stmt->sqlite, columns, column_count);
-            rows = enif_make_list_cell(env, row, rows);
+            rows = enif_make_list_cell(env, make_row(env, stmt->sqlite), rows);
             break;
 
         default:
@@ -771,6 +760,9 @@ sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return make_badarg(env, argv[0]);
 
     int column_count = sqlite3_column_count(stmt->sqlite);
+    if (column_count == 0)
+        return enif_make_list(env, 0);
+
     ERL_NIF_TERM columns[column_count];
 
     for (int i = 0; i < column_count; i++)
