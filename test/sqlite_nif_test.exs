@@ -238,6 +238,18 @@ defmodule SQLiteNIFTest do
     assert :ok = SQLiteNIF.close(db)
   end
 
+  test "prepare rejects a write with trailing SQL without executing it or keeping it open" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readwrite])
+    :ok = SQLiteNIF.exec(db, "create table t(i)")
+
+    assert_raise ArgumentError, fn ->
+      SQLiteNIF.prepare(db, "insert into t values (1); insert into t values (2)")
+    end
+
+    assert prepare_fetch_all(db, "select * from t") == []
+    assert :ok = SQLiteNIF.close(db)
+  end
+
   describe "prepare/2,3" do
     setup do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
@@ -263,9 +275,27 @@ defmodule SQLiteNIFTest do
       assert :ok = SQLiteNIF.finalize(stmt)
     end
 
+    test "accepts a final semicolon and a quoted semicolon", %{db: db} do
+      assert [[1]] = prepare_fetch_all(db, "select 1;")
+      assert [[";"]] = prepare_fetch_all(db, "select ';'")
+    end
+
+    test "rejects any bytes after the statement", %{db: db} do
+      for tail <- [" select 2", " sel 2", "\n", " -- hi", ";"] do
+        sql = "select 1;" <> tail
+        assert_raise ArgumentError, ~r/byte offset 9\b/, fn -> SQLiteNIF.prepare(db, sql) end
+
+        assert_raise ArgumentError, ~r/byte offset 9\b/, fn ->
+          SQLiteNIF.prepare(db, sql, [:persistent])
+        end
+      end
+
+      assert :ok = SQLiteNIF.close(db)
+    end
+
     test "returns syntax errors and raises for unknown flags", %{db: db} do
       assert {:error, %SQLiteNIF.Error{code: 1, message: message}} =
-               SQLiteNIF.prepare(db, "sel 1")
+               SQLiteNIF.prepare(db, "sel 1; select 2")
 
       assert message =~ "syntax error"
       assert_raise ArgumentError, fn -> SQLiteNIF.prepare(db, "select 1", [:unknown]) end

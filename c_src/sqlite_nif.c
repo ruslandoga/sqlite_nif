@@ -11,6 +11,7 @@ static ERL_NIF_TERM am_true;
 static ERL_NIF_TERM am_false;
 static ERL_NIF_TERM am_system_error;
 static ERL_NIF_TERM am_badarg;
+static ERL_NIF_TERM am_trailing_sql;
 static ERL_NIF_TERM am_autocommit;
 static ERL_NIF_TERM am_done;
 static ERL_NIF_TERM am_rows;
@@ -92,6 +93,7 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     am_false = enif_make_atom(env, "false");
     am_system_error = enif_make_atom(env, "system_error");
     am_badarg = enif_make_atom(env, "badarg");
+    am_trailing_sql = enif_make_atom(env, "trailing_sql");
     am_autocommit = enif_make_atom(env, "autocommit");
     am_done = enif_make_atom(env, "done");
     am_rows = enif_make_atom(env, "rows");
@@ -208,7 +210,9 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return enif_raise_exception(env, am_system_error);
 
     *stmt = (sqlite_nif_stmt){0};
-    int rc = sqlite3_prepare_v3(db->sqlite, (char *)sql.data, sql.size, flags, &stmt->sqlite, NULL);
+    const char *start = (const char *)sql.data;
+    const char *tail;
+    int rc = sqlite3_prepare_v3(db->sqlite, start, sql.size, flags, &stmt->sqlite, &tail);
     if (rc != SQLITE_OK)
     {
         enif_release_resource(stmt);
@@ -223,6 +227,13 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
 
     enif_keep_resource(db);
     stmt->db = db;
+
+    if (tail != start + sql.size)
+    {
+        finalize_stmt(NULL, stmt);
+        enif_release_resource(stmt);
+        return enif_make_tuple2(env, am_trailing_sql, enif_make_int64(env, tail - start));
+    }
 
     ERL_NIF_TERM stmt_resource = enif_make_resource(env, stmt);
     enif_release_resource(stmt);

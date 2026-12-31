@@ -156,8 +156,16 @@ defmodule SQLiteNIF do
     flags = bor_prepare_flags(flags, 0)
 
     case prepare_nif(db, sql, flags) do
-      stmt when is_reference(stmt) -> {:ok, stmt}
-      rc -> error(rc, errmsg(db))
+      stmt when is_reference(stmt) ->
+        {:ok, stmt}
+
+      {:trailing_sql, offset} ->
+        raise ArgumentError,
+              "unexpected input at byte offset #{offset} after the first SQL statement. " <>
+                "Remove any trailing SQL, whitespace or comments"
+
+      rc ->
+        error(rc, errmsg(db))
     end
   end
 
