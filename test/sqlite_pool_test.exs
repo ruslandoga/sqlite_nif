@@ -121,15 +121,11 @@ defmodule SQLitePoolTest do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
     sql = "SELECT :first, :second"
 
-    NimblePool.checkout!(pool, :read, fn _, conn ->
-      assert_raise ArgumentError, ~r/parameter 2/, fn ->
-        SQLitePool.Conn.read(conn, sql, %{":first" => 42, ":second" => true})
-      end
+    assert_raise ArgumentError, ~r/parameter 2/, fn ->
+      SQLitePool.read(pool, sql, %{":first" => 42, ":second" => true})
+    end
 
-      [{^sql, stmt, _}] = :ets.lookup(conn.stmts, sql)
-      assert SQLiteNIF.expanded_sql(stmt) == "SELECT NULL, NULL"
-      {:ok, :ok}
-    end)
+    assert SQLiteNIF.expanded_sql(cached_statement(pool, sql)) == "SELECT NULL, NULL"
   end
 
   test "rolls back an open transaction and refreshes cached rows and metadata", %{
@@ -221,16 +217,18 @@ defmodule SQLitePoolTest do
     sql = "SELECT 123"
     assert {:ok, %{rows: [[123]]}} = SQLitePool.read(pool, sql, %{}, :infinity)
     stmt = cached_statement(pool, sql)
+    db = NimblePool.checkout!(pool, :read, fn _, conn -> {conn.db, :ok} end)
     assert :ok = stop_supervised(SQLitePool)
     assert_raise ArgumentError, fn -> SQLiteNIF.sql(stmt) end
+    assert_raise ArgumentError, fn -> SQLiteNIF.exec(db, "SELECT 1") end
   end
 
-  test "a reader reports a failed close and can retry after finalization", %{path: path} do
-    assert {:ok, %SQLitePool.Conn{} = conn} = SQLitePool.Conn.open(path)
-    assert {:ok, stmt} = SQLiteNIF.prepare(conn.db, "SELECT 1")
-    assert {:error, %SQLiteNIF.Error{code: 5}} = SQLitePool.Conn.close(conn)
-    assert :ok = SQLiteNIF.finalize(stmt)
-    assert :ok = SQLitePool.Conn.close(conn)
+  test "discarding a reader closes it before its replacement serves a read", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+    db = NimblePool.checkout!(pool, :read, fn _, conn -> {conn.db, :discard} end)
+
+    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, "SELECT 1")
+    assert_raise ArgumentError, fn -> SQLiteNIF.exec(db, "SELECT 1") end
   end
 
   test "opens the main database read-only without changing query_only", %{path: path} do
