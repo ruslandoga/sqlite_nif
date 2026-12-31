@@ -41,6 +41,7 @@ defmodule SQLiteNIF.MixProject do
     [
       {:benchee, "~> 1.3", only: :bench},
       {:elixir_make, "~> 0.8", runtime: false},
+      {:nimble_pool, "~> 1.2"},
       {:stream_data, "~> 1.1", only: :test},
       {:ex_doc, "~> 0.34", only: :docs},
       {:dialyxir, "~> 1.0", only: [:dev, :test], runtime: false}
