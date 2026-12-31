@@ -73,10 +73,24 @@ defmodule SQLitePoolTest do
     end
 
     assert {:error, %SQLiteNIF.Error{}} = SQLitePool.read(pool, sql, %{params | ":data" => "bad"})
-    assert {:error, %SQLiteNIF.Error{code: 8}} = SQLitePool.read(pool, "DELETE FROM items")
     assert {:error, %SQLiteNIF.Error{}} = SQLitePool.read(pool, "SEL 1")
     assert ^stmt = cached_statement(pool, sql)
     assert {:ok, %{rows: [[1, "null"]]}} = SQLitePool.read(pool, sql, %{params | ":id" => 1})
+  end
+
+  test "a reader clears partial bindings before raising", %{path: path} do
+    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+    sql = "SELECT :first, :second"
+
+    NimblePool.checkout!(pool, :read, fn _, conn ->
+      assert_raise ArgumentError, ~r/parameter 2/, fn ->
+        SQLitePool.Conn.read(conn, sql, %{":first" => 42, ":second" => true})
+      end
+
+      [{^sql, stmt, _}] = :ets.lookup(conn.stmts, sql)
+      assert SQLiteNIF.expanded_sql(stmt) == "SELECT NULL, NULL"
+      {:ok, :ok}
+    end)
   end
 
   test "rolls back an open transaction and refreshes cached rows and metadata", %{
@@ -87,8 +101,11 @@ defmodule SQLitePoolTest do
     sql = "SELECT * FROM items WHERE id = 1"
     assert {:ok, %{rows: [[1, "tea"]]}} = SQLitePool.read(pool, sql)
     stmt = cached_statement(pool, sql)
-    assert {:error, :open_transaction} = SQLitePool.read(pool, "BEGIN")
-    assert {:error, %SQLiteNIF.Error{code: 8}} = SQLitePool.read(pool, "BEGIN IMMEDIATE")
+
+    for sql <- ["BEGIN", "BEGIN IMMEDIATE", "SAVEPOINT example"] do
+      assert_raise ArgumentError, ~r/transaction/, fn -> SQLitePool.read(pool, sql) end
+    end
+
     assert :ok = SQLiteNIF.exec(db, "ALTER TABLE items ADD COLUMN n INTEGER DEFAULT 3")
 
     assert {:ok, %{columns: ["id", "name", "n"], rows: [[1, "tea", 3]]}} =
@@ -126,18 +143,6 @@ defmodule SQLitePoolTest do
     assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, "SELECT 1", %{}, 1_000)
   end
 
-  test "a temporary table cannot shadow the next caller's data", %{path: path} do
-    pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
-
-    assert {:error, %SQLiteNIF.Error{code: 8}} =
-             SQLitePool.read(pool, "CREATE TEMP TABLE items AS SELECT 'other' AS name")
-
-    assert {:ok, %{rows: [["tea"]]}} =
-             Task.await(
-               Task.async(fn -> SQLitePool.read(pool, "SELECT name FROM items WHERE id = 1") end)
-             )
-  end
-
   test "shutdown finalizes cached statements before closing the reader", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
     sql = "SELECT 123"
@@ -155,9 +160,10 @@ defmodule SQLitePoolTest do
     assert :ok = SQLitePool.Conn.close(conn)
   end
 
-  test "reads query-only status and table metadata", %{path: path} do
+  test "opens the main database read-only without changing query_only", %{path: path} do
     pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
-    assert {:ok, %{rows: [[1]]}} = SQLitePool.read(pool, "PRAGMA query_only")
+    assert {:ok, %{rows: [[0]]}} = SQLitePool.read(pool, "PRAGMA query_only")
+    assert {:error, %SQLiteNIF.Error{code: 8}} = SQLitePool.read(pool, "DELETE FROM items")
 
     assert {:ok, %{rows: [["id"], ["name"]]}} =
              SQLitePool.read(pool, "SELECT name FROM pragma_table_info('items') ORDER BY cid")

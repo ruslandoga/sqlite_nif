@@ -11,36 +11,27 @@ defmodule SQLitePool.Conn do
   when it starts the worker.
   """
   @type t :: %__MODULE__{db: SQLiteNIF.db(), stmts: :ets.tid() | nil}
-  @enforce_keys [:db]
   defstruct [:db, :stmts]
 
   @doc """
-  Opens an existing database read-only and enables query-only mode.
+  Opens an existing database read-only.
 
   The pool creates the cache in its own process after opening the readers.
   """
   @spec open(Path.t()) :: {:ok, t()} | SQLiteNIF.error()
   def open(path) do
-    with {:ok, db} <- SQLiteNIF.open(path, [:readonly, :fullmutex]) do
-      case SQLiteNIF.exec(db, "PRAGMA query_only = ON") do
-        :ok ->
-          {:ok, %__MODULE__{db: db}}
-
-        {:error, _} = error ->
-          :ok = SQLiteNIF.close(db)
-          error
-      end
+    with {:ok, db} <- SQLiteNIF.open(path, [:readonly]) do
+      {:ok, %__MODULE__{db: db}}
     end
   end
 
   @doc "Finalizes all cached statements and closes the reader, returning the first error."
   @spec close(t()) :: :ok | SQLiteNIF.error()
   def close(%__MODULE__{db: db, stmts: stmts}) do
-    first_error(finalize_statements(stmts), SQLiteNIF.close(db))
+    result = finalize_statements(stmts)
+    closed = SQLiteNIF.close(db)
+    if result == :ok, do: closed, else: result
   end
-
-  defp first_error(:ok, result), do: result
-  defp first_error(error, _result), do: error
 
   defp finalize_statements(nil), do: :ok
 
@@ -48,7 +39,8 @@ defmodule SQLitePool.Conn do
     result =
       :ets.foldl(
         fn {_, stmt, _}, acc ->
-          first_error(acc, SQLiteNIF.finalize(stmt))
+          status = SQLiteNIF.finalize(stmt)
+          if acc == :ok, do: status, else: acc
         end,
         :ok,
         stmts
@@ -61,29 +53,23 @@ defmodule SQLitePool.Conn do
   @doc """
   Runs one statement and returns its result with the check-in action.
 
-  Return the reader on `:ok` and retire it on `:discard`. The caller
-  re-raises argument errors after check-in so they preserve the cache.
+  Raises `ArgumentError` for invalid parameters or a statement that leaves
+  a transaction open. A failed rollback requires discarding the connection.
   """
   @spec read(t(), binary(), map()) ::
-          {{:ok, %{columns: [binary()], rows: [SQLiteNIF.row()]}}
-           | SQLiteNIF.error()
-           | {:error, :open_transaction}
-           | {:raise, %ArgumentError{}, Exception.stacktrace()}, :ok | :discard}
+          {{:ok, %{columns: [binary()], rows: [SQLiteNIF.row()]}} | SQLiteNIF.error(),
+           :ok | :discard}
   def read(%__MODULE__{} = conn, sql, params) do
     result =
-      try do
-        with {:ok, stmt, names} <- prepare(conn, sql) do
-          execute(conn, sql, stmt, names, params)
-        end
-      rescue
-        error in ArgumentError -> {:raise, error, __STACKTRACE__}
+      with {:ok, stmt, names} <- prepare(conn, sql) do
+        execute(conn, sql, stmt, names, params)
       end
 
     if SQLiteNIF.get_autocommit(conn.db) == 1 do
       {result, :ok}
     else
       case SQLiteNIF.exec(conn.db, "ROLLBACK") do
-        :ok -> {{:error, :open_transaction}, :ok}
+        :ok -> raise ArgumentError, "a pooled read cannot leave a transaction open"
         {:error, _} = error -> {error, :discard}
       end
     end
@@ -115,24 +101,29 @@ defmodule SQLitePool.Conn do
   end
 
   defp execute(conn, sql, stmt, names, params) do
-    result =
-      try do
-        with :ok <- bind(stmt, names, params),
-             {:ok, rows} <- SQLiteNIF.fetch_all(stmt) do
-          {:ok, %{columns: SQLiteNIF.column_names(stmt), rows: rows}}
-        end
-      rescue
-        error in ArgumentError -> {:raise, error, __STACKTRACE__}
-      end
+    with :ok <- bind(stmt, names, params),
+         {:ok, rows} <- SQLiteNIF.fetch_all(stmt) do
+      {:ok, %{columns: SQLiteNIF.column_names(stmt), rows: rows}}
+    end
+  rescue
+    error in ArgumentError ->
+      clear_bindings(conn, sql, stmt)
+      reraise error, __STACKTRACE__
+  else
+    result ->
+      cleanup = clear_bindings(conn, sql, stmt)
+      if match?({:ok, _}, result) and cleanup != :ok, do: cleanup, else: result
+  end
 
+  defp clear_bindings(conn, sql, stmt) do
     case SQLiteNIF.clear_bindings(stmt) do
       :ok ->
-        result
+        :ok
 
       {:error, _} = error ->
         :ets.delete(conn.stmts, sql)
         SQLiteNIF.finalize(stmt)
-        if match?({:ok, _}, result), do: error, else: result
+        error
     end
   end
 

@@ -36,10 +36,16 @@ defmodule SQLitePool do
       raise ArgumentError, "expected a valid checkout timeout in milliseconds or :infinity"
     end
 
-    run = fn _, conn -> Conn.read(conn, sql, params) end
+    run = fn _, conn ->
+      try do
+        Conn.read(conn, sql, params)
+      rescue
+        error in ArgumentError -> {{error, __STACKTRACE__}, :ok}
+      end
+    end
 
     case NimblePool.checkout!(pool, :read, run, timeout) do
-      {:raise, error, stack} -> reraise error, stack
+      {%ArgumentError{} = error, stack} -> reraise error, stack
       result -> result
     end
   end
