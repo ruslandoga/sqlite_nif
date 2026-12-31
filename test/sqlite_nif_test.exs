@@ -411,6 +411,18 @@ defmodule SQLiteNIFTest do
     end
   end
 
+  test "column_name/2 rejects indexes outside the result columns" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+    {:ok, stmt} = SQLiteNIF.prepare(db, "select 1 as one")
+
+    assert_raise ArgumentError, fn -> SQLiteNIF.column_name(stmt, -1) end
+    assert_raise ArgumentError, fn -> SQLiteNIF.column_name(stmt, 1) end
+    assert SQLiteNIF.column_name(stmt, 0) == "one"
+
+    assert :ok = SQLiteNIF.finalize(stmt)
+    assert :ok = SQLiteNIF.close(db)
+  end
+
   test "bind_parameter_index rejects parameter names containing a NUL byte" do
     {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
 
