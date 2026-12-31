@@ -1,5 +1,5 @@
 defmodule SQLitePoolTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case
 
   @moduletag :tmp_dir
 
@@ -112,6 +112,40 @@ defmodule SQLitePoolTest do
              Task.await(Task.async(fn -> SQLitePool.read(pool, sql) end))
 
     assert ^stmt = cached_statement(pool, sql)
+  end
+
+  test "replacement readers use the original directory for a relative path", %{tmp_dir: dir} do
+    other = Path.join(dir, "other")
+    File.mkdir!(other)
+    {:ok, db} = SQLiteNIF.open(Path.join(other, "items.db"), [:readwrite, :create])
+    :ok = SQLiteNIF.exec(db, "CREATE TABLE items AS SELECT 1 AS id, 'water' AS name")
+    :ok = SQLiteNIF.close(db)
+
+    pool =
+      File.cd!(dir, fn ->
+        start_supervised!({SQLitePool, database: "items.db", pool_size: 1})
+      end)
+
+    sql = "SELECT name FROM items WHERE id = 1"
+    assert {:ok, %{rows: [["tea"]]}} = SQLitePool.read(pool, sql)
+
+    File.cd!(other, fn ->
+      {pid, mon, _} = hold_reader(pool)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^mon, :process, ^pid, :killed}
+      assert {:ok, %{rows: [["tea"]]}} = SQLitePool.read(pool, sql)
+    end)
+  end
+
+  test "preserves SQLite's in-memory and temporary database names" do
+    for path <- [":memory:", ""] do
+      pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
+
+      assert {:ok, %{rows: [[""]]}} =
+               SQLitePool.read(pool, "SELECT file FROM pragma_database_list")
+
+      :ok = stop_supervised(SQLitePool)
+    end
   end
 
   test "a timed out waiter cannot take a replacement after borrower death", %{path: path} do

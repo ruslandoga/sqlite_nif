@@ -12,6 +12,11 @@ defmodule SQLitePool do
     if not is_integer(size) or size <= 0,
       do: raise(ArgumentError, "expected a positive pool_size")
 
+    path =
+      if is_binary(path) and path not in ["", ":memory:"] and Path.type(path) == :relative,
+        do: Path.absname(path),
+        else: path
+
     with {:ok, readers} <- open_readers(path, size, []) do
       pool_opts =
         [worker: {__MODULE__, {path, readers}}, pool_size: size] ++ Keyword.take(opts, [:name])
