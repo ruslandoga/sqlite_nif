@@ -1,8 +1,6 @@
 defmodule SQLitePool do
   @behaviour NimblePool
 
-  require Logger
-
   def child_spec(opts) do
     %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
   end
@@ -87,12 +85,7 @@ defmodule SQLitePool do
       {:ok, db} ->
         db
 
-      {:error, error} ->
-        Logger.error(
-          "Failed to open SQLite reader for #{inspect(path)}: #{Exception.message(error)}. " <>
-            "Retrying in #{delay} ms"
-        )
-
+      {:error, _} ->
         receive do
           {:DOWN, ^monitor, :process, _, _} -> exit(:normal)
         after

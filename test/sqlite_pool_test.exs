@@ -26,17 +26,12 @@ defmodule SQLitePoolTest do
   test "readers retry a missing database and serve waiting reads when it appears", %{path: path} do
     missing = path <> ".missing"
 
-    log =
-      ExUnit.CaptureLog.capture_log(fn ->
-        pool = start_supervised!({SQLitePool, database: missing, pool_size: 1})
-        assert {:timeout, _} = catch_exit(SQLitePool.read(pool, "SELECT 1", %{}, 100))
-        refute File.exists?(missing)
+    pool = start_supervised!({SQLitePool, database: missing, pool_size: 1})
+    assert {:timeout, _} = catch_exit(SQLitePool.read(pool, "SELECT 1", %{}, 100))
+    refute File.exists?(missing)
 
-        File.cp!(path, missing)
-        assert {:ok, %{rows: [[2]]}} = SQLitePool.read(pool, "SELECT count(*) FROM items")
-      end)
-
-    assert log =~ "unable to open database file"
+    File.cp!(path, missing)
+    assert {:ok, %{rows: [[2]]}} = SQLitePool.read(pool, "SELECT count(*) FROM items")
   end
 
   test "rejects invalid paths and sizes before starting workers", %{path: path} do

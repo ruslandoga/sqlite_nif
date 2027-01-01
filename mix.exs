@@ -33,10 +33,6 @@ defmodule SQLiteNIF.MixProject do
     ]
   end
 
-  def application do
-    [extra_applications: [:logger]]
-  end
-
   defp deps do
     [
       {:benchee, "~> 1.3", only: :bench},
