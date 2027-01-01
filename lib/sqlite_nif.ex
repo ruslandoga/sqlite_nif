@@ -16,9 +16,7 @@ defmodule SQLiteNIF do
 
   @type error :: {:error, Error.t()}
 
-  defmodule OutOfMemoryError do
-    defexception message: "could not allocate memory for column name"
-  end
+  alias SQLiteNIF.OutOfMemoryError
 
   open_flags = [
     readonly: 0x00000001,
@@ -716,7 +714,10 @@ defmodule SQLiteNIF do
   def column_count(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
-  Returns the name of a column in a result set.
+  Returns the name of the result column at the zero-based index `idx`.
+
+  Raises `ArgumentError` if `idx` is out of range. Raises
+  `SQLiteNIF.OutOfMemoryError` if SQLite cannot allocate memory for the name.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
@@ -735,7 +736,10 @@ defmodule SQLiteNIF do
   defp column_name_nif(_stmt, _idx), do: :erlang.nif_error(:undef)
 
   @doc """
-  Returns the names of all columns in a result set.
+  Returns all column names in result order.
+
+  Raises `SQLiteNIF.OutOfMemoryError` if SQLite cannot allocate memory for
+  any column name.
 
       iex> {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       iex> {:ok, stmt} = SQLiteNIF.prepare(db, "SELECT 1 AS one, 2 AS two, 3 AS three")
