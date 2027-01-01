@@ -9,7 +9,7 @@ static ERL_NIF_TERM am_error;
 static ERL_NIF_TERM am_nil;
 static ERL_NIF_TERM am_true;
 static ERL_NIF_TERM am_false;
-static ERL_NIF_TERM am_system_error;
+static ERL_NIF_TERM am_enomem;
 static ERL_NIF_TERM am_badarg;
 static ERL_NIF_TERM am_trailing_sql;
 static ERL_NIF_TERM am_autocommit;
@@ -91,7 +91,7 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     am_nil = enif_make_atom(env, "nil");
     am_true = enif_make_atom(env, "true");
     am_false = enif_make_atom(env, "false");
-    am_system_error = enif_make_atom(env, "system_error");
+    am_enomem = enif_make_atom(env, "enomem");
     am_badarg = enif_make_atom(env, "badarg");
     am_trailing_sql = enif_make_atom(env, "trailing_sql");
     am_autocommit = enif_make_atom(env, "autocommit");
@@ -153,8 +153,6 @@ sqlite_nif_open(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return make_badarg(env, argv[1]);
 
     sqlite_nif *db = enif_alloc_resource(db_t, sizeof(sqlite_nif));
-    if (!db)
-        return enif_raise_exception(env, am_system_error);
 
     int rc = sqlite3_open_v2(path, &db->sqlite, flags, NULL);
     if (rc != SQLITE_OK)
@@ -206,8 +204,6 @@ sqlite_nif_prepare(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         return make_badarg(env, argv[2]);
 
     sqlite_nif_stmt *stmt = enif_alloc_resource(stmt_t, sizeof(sqlite_nif_stmt));
-    if (!stmt)
-        return enif_raise_exception(env, am_system_error);
 
     *stmt = (sqlite_nif_stmt){0};
     const char *start = (const char *)sql.data;
@@ -751,7 +747,7 @@ sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         if (idx < 0 || idx >= sqlite3_column_count(stmt->sqlite))
             return make_badarg(env, argv[1]);
 
-        return enif_raise_exception(env, am_system_error);
+        return enif_raise_exception(env, am_enomem);
     }
 
     return make_binary(env, (unsigned char *)name, strlen(name));
@@ -774,7 +770,7 @@ sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     {
         const char *name = sqlite3_column_name(stmt->sqlite, i);
         if (!name)
-            return enif_raise_exception(env, am_system_error);
+            return enif_raise_exception(env, am_enomem);
 
         columns[i] = make_binary(env, (unsigned char *)name, strlen(name));
     }
