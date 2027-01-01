@@ -16,6 +16,10 @@ defmodule SQLiteNIF do
 
   @type error :: {:error, Error.t()}
 
+  defmodule OutOfMemoryError do
+    defexception message: "could not allocate memory for column name"
+  end
+
   open_flags = [
     readonly: 0x00000001,
     readwrite: 0x00000002,
@@ -721,7 +725,14 @@ defmodule SQLiteNIF do
 
   """
   @spec column_name(stmt, integer) :: String.t()
-  def column_name(_stmt, _idx), do: :erlang.nif_error(:undef)
+  def column_name(stmt, idx) do
+    case column_name_nif(stmt, idx) do
+      :enomem -> raise OutOfMemoryError
+      name -> name
+    end
+  end
+
+  defp column_name_nif(_stmt, _idx), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the names of all columns in a result set.
@@ -733,7 +744,14 @@ defmodule SQLiteNIF do
 
   """
   @spec column_names(stmt) :: [String.t()]
-  def column_names(_stmt), do: :erlang.nif_error(:undef)
+  def column_names(stmt) do
+    case column_names_nif(stmt) do
+      :enomem -> raise OutOfMemoryError
+      names -> names
+    end
+  end
+
+  defp column_names_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Executes an SQL statement.
