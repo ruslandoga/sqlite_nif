@@ -730,7 +730,7 @@ defmodule SQLiteNIF do
       ["one", "two", "three"]
 
   """
-  @spec column_names(stmt) :: [String.t() | nil]
+  @spec column_names(stmt) :: [String.t()]
   def column_names(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
