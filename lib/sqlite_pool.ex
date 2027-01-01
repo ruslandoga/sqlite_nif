@@ -11,8 +11,11 @@ defmodule SQLitePool do
     if not is_integer(size) or size <= 0,
       do: raise(ArgumentError, "expected a positive pool_size")
 
+    if path == ":memory:",
+      do: raise(ArgumentError, "SQLitePool cannot share a :memory: database across readers")
+
     path =
-      if is_binary(path) and path not in ["", ":memory:"] and Path.type(path) == :relative,
+      if is_binary(path) and path != "" and Path.type(path) == :relative,
         do: Path.absname(path),
         else: path
 

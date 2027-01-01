@@ -172,15 +172,17 @@ defmodule SQLitePoolTest do
     end)
   end
 
-  test "preserves SQLite's in-memory and temporary database names" do
-    for path <- [":memory:", ""] do
-      pool = start_supervised!({SQLitePool, database: path, pool_size: 1})
-
-      assert {:ok, %{rows: [[""]]}} =
-               SQLitePool.read(pool, "SELECT file FROM pragma_database_list")
-
-      :ok = stop_supervised(SQLitePool)
+  test "rejects :memory: even with a single reader" do
+    for size <- [1, 2] do
+      assert_raise ArgumentError, ~r/:memory:/, fn ->
+        SQLitePool.start_link(database: ":memory:", pool_size: size)
+      end
     end
+  end
+
+  test "an empty filename still opens a temporary database" do
+    pool = start_supervised!({SQLitePool, database: "", pool_size: 1})
+    assert {:ok, %{rows: [[""]]}} = SQLitePool.read(pool, "SELECT file FROM pragma_database_list")
   end
 
   test "a timed out waiter cannot take a replacement after borrower death", %{path: path} do
