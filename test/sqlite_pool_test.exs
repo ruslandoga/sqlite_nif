@@ -174,9 +174,13 @@ defmodule SQLitePoolTest do
 
   test "rejects :memory: even with a single reader" do
     for size <- [1, 2] do
-      assert_raise ArgumentError, ~r/:memory:/, fn ->
-        SQLitePool.start_link(database: ":memory:", pool_size: size)
-      end
+      error =
+        assert_raise ArgumentError, ~r/:memory:/, fn ->
+          SQLitePool.start_link(database: ":memory:", pool_size: size)
+        end
+
+      assert error.message =~ "mode=memory&cache=shared"
+      assert error.message =~ "SQLitePool does not support URI filenames"
     end
   end
 

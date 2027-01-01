@@ -15,7 +15,10 @@ defmodule SQLitePool do
     end
 
     if path == ":memory:" do
-      raise ArgumentError, "SQLitePool cannot share a :memory: database across readers"
+      raise ArgumentError,
+            "Each :memory: connection has its own database. " <>
+              "SQLite can share an in-memory database using a URI such as " <>
+              "file:pool?mode=memory&cache=shared. SQLitePool does not support URI filenames."
     end
 
     path =
