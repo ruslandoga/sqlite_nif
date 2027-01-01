@@ -1,6 +1,8 @@
 defmodule SQLitePool do
   @behaviour NimblePool
 
+  require Logger
+
   def child_spec(opts) do
     %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
   end
@@ -14,6 +16,10 @@ defmodule SQLitePool do
       raise ArgumentError, "expected a positive pool_size"
     end
 
+    if not is_binary(path) or String.contains?(path, "\0") do
+      raise ArgumentError, "expected a binary database path without null bytes"
+    end
+
     if path == ":memory:" do
       raise ArgumentError,
             "Each :memory: connection has its own database. " <>
@@ -22,25 +28,14 @@ defmodule SQLitePool do
     end
 
     path =
-      if is_binary(path) and path != "" and Path.type(path) == :relative do
+      if path != "" and Path.type(path) == :relative do
         Path.absname(path)
       else
         path
       end
 
-    with {:ok, readers} <- open_readers(path, size, []) do
-      pool_opts =
-        [worker: {__MODULE__, {path, readers}}, pool_size: size] ++ Keyword.take(opts, [:name])
-
-      case NimblePool.start_link(pool_opts) do
-        {:ok, _} = ok ->
-          ok
-
-        error ->
-          Enum.each(readers, &SQLiteNIF.close/1)
-          error
-      end
-    end
+    pool_opts = [worker: {__MODULE__, path}, pool_size: size] ++ Keyword.take(opts, [:name])
+    NimblePool.start_link(pool_opts)
   end
 
   def read(pool, sql, params \\ %{}, timeout \\ 5_000) do
@@ -74,48 +69,36 @@ defmodule SQLitePool do
     stack
   end
 
-  defp open_readers(_path, 0, readers) do
-    {:ok, readers}
-  end
-
-  defp open_readers(path, count, readers) do
-    case open_reader(path) do
-      {:ok, db} ->
-        open_readers(path, count - 1, [db | readers])
-
-      {:error, _} = error ->
-        Enum.each(readers, &SQLiteNIF.close/1)
-        error
-    end
-  end
-
-  defp open_reader(path) do
-    SQLiteNIF.open(path, [:readonly])
-  end
-
   @impl NimblePool
-  def init_worker({path, [db | rest]}) do
-    {:ok, with_cache(db), {path, rest}}
+  def init_worker(path) do
+    pool = self()
+    stmts = :ets.new(__MODULE__, [:public])
+
+    init = fn ->
+      db = connect(path, Process.monitor(pool), 1_000)
+      %{db: db, stmts: stmts}
+    end
+
+    {:async, init, path}
   end
 
-  def init_worker({path, []} = state) do
-    case open_reader(path) do
+  defp connect(path, monitor, delay) do
+    case SQLiteNIF.open(path, [:readonly]) do
       {:ok, db} ->
-        {:ok, with_cache(db), state}
+        db
 
       {:error, error} ->
-        NimblePool.cast(self(), {:stop, error})
-        raise error
+        Logger.error(
+          "Failed to open SQLite reader for #{inspect(path)}: #{Exception.message(error)}. " <>
+            "Retrying in #{delay} ms"
+        )
+
+        receive do
+          {:DOWN, ^monitor, :process, _, _} -> exit(:normal)
+        after
+          delay -> connect(path, monitor, min(delay * 2, 30_000))
+        end
     end
-  end
-
-  defp with_cache(db) do
-    %{db: db, stmts: :ets.new(__MODULE__, [:public])}
-  end
-
-  @impl NimblePool
-  def handle_pool_cast({:stop, error}, state) do
-    {:stop, error, state}
   end
 
   @impl NimblePool

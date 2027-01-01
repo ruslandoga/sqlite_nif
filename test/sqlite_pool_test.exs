@@ -23,9 +23,26 @@ defmodule SQLitePoolTest do
              SQLitePool.read(__MODULE__, sql, %{":id" => 3})
   end
 
-  test "rejects a missing file and invalid sizes", %{path: path} do
-    assert {:error, %SQLiteNIF.Error{code: 14}} =
-             SQLitePool.start_link(database: path <> ".missing")
+  test "readers retry a missing database and serve waiting reads when it appears", %{path: path} do
+    missing = path <> ".missing"
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        pool = start_supervised!({SQLitePool, database: missing, pool_size: 1})
+        assert {:timeout, _} = catch_exit(SQLitePool.read(pool, "SELECT 1", %{}, 100))
+        refute File.exists?(missing)
+
+        File.cp!(path, missing)
+        assert {:ok, %{rows: [[2]]}} = SQLitePool.read(pool, "SELECT count(*) FROM items")
+      end)
+
+    assert log =~ "unable to open database file"
+  end
+
+  test "rejects invalid paths and sizes before starting workers", %{path: path} do
+    for invalid <- [nil, ~c"items.db", "items\0.db"] do
+      assert_raise ArgumentError, fn -> SQLitePool.start_link(database: invalid) end
+    end
 
     for size <- [0, -1, 1.5] do
       assert_raise ArgumentError, fn -> SQLitePool.start_link(database: path, pool_size: size) end
