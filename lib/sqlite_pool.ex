@@ -244,23 +244,26 @@ defmodule SQLitePool do
   defp bind_all(stmt, [name | rest], params, index) do
     result =
       case Map.fetch(params, name) do
-        {:ok, nil} ->
-          SQLiteNIF.bind_null(stmt, index)
+        {:ok, value} ->
+          case value do
+            nil ->
+              SQLiteNIF.bind_null(stmt, index)
 
-        {:ok, n} when is_integer(n) and :erlang.bsr(n, 63) in [0, -1] ->
-          SQLiteNIF.bind_integer(stmt, index, n)
+            n when is_integer(n) and :erlang.bsr(n, 63) in [0, -1] ->
+              SQLiteNIF.bind_integer(stmt, index, n)
 
-        {:ok, n} when is_float(n) ->
-          SQLiteNIF.bind_float(stmt, index, n)
+            n when is_float(n) ->
+              SQLiteNIF.bind_float(stmt, index, n)
 
-        {:ok, text} when is_binary(text) ->
-          SQLiteNIF.bind_text(stmt, index, text)
+            text when is_binary(text) ->
+              SQLiteNIF.bind_text(stmt, index, text)
 
-        {:ok, {:blob, blob}} when is_binary(blob) ->
-          SQLiteNIF.bind_blob(stmt, index, blob)
+            {:blob, blob} when is_binary(blob) ->
+              SQLiteNIF.bind_blob(stmt, index, blob)
 
-        {:ok, _} ->
-          raise ArgumentError, "invalid value for parameter #{index}"
+            _ ->
+              raise ArgumentError, "invalid value for parameter #{index}"
+          end
 
         :error ->
           raise ArgumentError, "missing SQL parameter #{inspect(name)}"
