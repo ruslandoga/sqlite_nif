@@ -11,11 +11,11 @@ defmodule SQLitePool do
     size = Keyword.get(opts, :pool_size, :erlang.system_info(:dirty_io_schedulers))
 
     if not is_integer(size) or size <= 0 do
-      raise(ArgumentError, "expected a positive pool_size")
+      raise ArgumentError, "expected a positive pool_size"
     end
 
     if path == ":memory:" do
-      raise(ArgumentError, "SQLitePool cannot share a :memory: database across readers")
+      raise ArgumentError, "SQLitePool cannot share a :memory: database across readers"
     end
 
     path =
@@ -293,6 +293,6 @@ defmodule SQLitePool do
   end
 
   defp bind_value(_, i, _) do
-    raise(ArgumentError, "invalid value for parameter #{i}")
+    raise ArgumentError, "invalid value for parameter #{i}"
   end
 end
