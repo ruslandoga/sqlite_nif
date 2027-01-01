@@ -93,7 +93,7 @@ defmodule SQLitePool do
     SQLiteNIF.open(path, [:readonly])
   end
 
-  @impl true
+  @impl NimblePool
   def init_worker({path, [db | rest]}) do
     {:ok, with_cache(db), {path, rest}}
   end
@@ -113,17 +113,17 @@ defmodule SQLitePool do
     %{db: db, stmts: :ets.new(__MODULE__, [:public])}
   end
 
-  @impl true
+  @impl NimblePool
   def handle_pool_cast({:stop, error}, state) do
     {:stop, error, state}
   end
 
-  @impl true
+  @impl NimblePool
   def handle_checkout(:read, _from, conn, state) do
     {:ok, conn, conn, state}
   end
 
-  @impl true
+  @impl NimblePool
   def handle_checkin(:ok, _from, conn, state) do
     {:ok, conn, state}
   end
@@ -132,7 +132,7 @@ defmodule SQLitePool do
     {:remove, :discard, state}
   end
 
-  @impl true
+  @impl NimblePool
   def terminate_worker(reason, conn, state) do
     if reason in [:shutdown, :normal, :discard] do
       :ok = close_reader(conn)
