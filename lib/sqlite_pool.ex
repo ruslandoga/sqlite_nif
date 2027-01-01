@@ -220,7 +220,7 @@ defmodule SQLitePool do
   end
 
   defp execute(conn, sql, stmt, names, params) do
-    with :ok <- bind(stmt, names, params),
+    with :ok <- bind_all(stmt, names, params),
          {:ok, rows} <- SQLiteNIF.fetch_all(stmt) do
       {:ok, %{columns: SQLiteNIF.column_names(stmt), rows: rows}}
     end
@@ -251,51 +251,45 @@ defmodule SQLitePool do
     end
   end
 
-  defp bind(stmt, names, params) do
+  defp bind_all(stmt, names, params) do
     if length(names) != map_size(params) do
       raise ArgumentError, "expected #{length(names)} named parameters, got #{map_size(params)}"
     end
 
-    bind(stmt, names, params, 1)
+    bind_all(stmt, names, params, 1)
   end
 
-  defp bind(_stmt, [], _params, _index) do
+  defp bind_all(_stmt, [], _params, _index) do
     :ok
   end
 
-  defp bind(stmt, [name | rest], params, index) do
-    case Map.fetch(params, name) do
-      {:ok, value} ->
-        with :ok <- bind_value(stmt, index, value) do
-          bind(stmt, rest, params, index + 1)
-        end
+  defp bind_all(stmt, [name | rest], params, index) do
+    result =
+      case Map.fetch(params, name) do
+        {:ok, nil} ->
+          SQLiteNIF.bind_null(stmt, index)
 
-      :error ->
-        raise ArgumentError, "missing SQL parameter #{inspect(name)}"
+        {:ok, n} when is_integer(n) and :erlang.bsr(n, 63) in [0, -1] ->
+          SQLiteNIF.bind_integer(stmt, index, n)
+
+        {:ok, n} when is_float(n) ->
+          SQLiteNIF.bind_float(stmt, index, n)
+
+        {:ok, text} when is_binary(text) ->
+          SQLiteNIF.bind_text(stmt, index, text)
+
+        {:ok, {:blob, blob}} when is_binary(blob) ->
+          SQLiteNIF.bind_blob(stmt, index, blob)
+
+        {:ok, _} ->
+          raise ArgumentError, "invalid value for parameter #{index}"
+
+        :error ->
+          raise ArgumentError, "missing SQL parameter #{inspect(name)}"
+      end
+
+    with :ok <- result do
+      bind_all(stmt, rest, params, index + 1)
     end
-  end
-
-  defp bind_value(stmt, i, nil) do
-    SQLiteNIF.bind_null(stmt, i)
-  end
-
-  defp bind_value(stmt, i, n) when is_integer(n) and :erlang.bsr(n, 63) in [0, -1] do
-    SQLiteNIF.bind_integer(stmt, i, n)
-  end
-
-  defp bind_value(stmt, i, n) when is_float(n) do
-    SQLiteNIF.bind_float(stmt, i, n)
-  end
-
-  defp bind_value(stmt, i, s) when is_binary(s) do
-    SQLiteNIF.bind_text(stmt, i, s)
-  end
-
-  defp bind_value(stmt, i, {:blob, b}) when is_binary(b) do
-    SQLiteNIF.bind_blob(stmt, i, b)
-  end
-
-  defp bind_value(_, i, _) do
-    raise ArgumentError, "invalid value for parameter #{i}"
   end
 end
