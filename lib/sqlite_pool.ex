@@ -52,17 +52,17 @@ defmodule SQLitePool do
       raise ArgumentError, "expected a valid checkout timeout in milliseconds or :infinity"
     end
 
-    run = fn _, conn ->
-      try do
-        run_read(conn, sql, params)
-      rescue
-        error in ArgumentError -> {{error, prune_args(__STACKTRACE__)}, :ok}
-      end
-    end
+    run = fn _, conn -> run_read(conn, sql, params) end
 
     case NimblePool.checkout!(pool, :read, run, timeout) do
-      {%ArgumentError{} = error, stack} -> reraise error, stack
-      result -> result
+      {%ArgumentError{} = error, stack} ->
+        reraise error, stack
+
+      :rolled_back ->
+        raise ArgumentError, "a pooled read cannot leave a transaction open"
+
+      result ->
+        result
     end
   end
 
@@ -184,7 +184,7 @@ defmodule SQLitePool do
       {result, :ok}
     else
       case SQLiteNIF.exec(db, "ROLLBACK") do
-        :ok -> raise ArgumentError, "a pooled read cannot leave a transaction open"
+        :ok -> {:rolled_back, :ok}
         {:error, _} = error -> {error, :discard}
       end
     end
@@ -206,6 +206,8 @@ defmodule SQLitePool do
           {:ok, stmt, names}
         end
     end
+  rescue
+    error in ArgumentError -> {error, prune_args(__STACKTRACE__)}
   end
 
   defp parameter_name(stmt, index) do
@@ -227,7 +229,7 @@ defmodule SQLitePool do
   rescue
     error in ArgumentError ->
       clear_bindings(conn, sql, stmt)
-      reraise error, __STACKTRACE__
+      {error, prune_args(__STACKTRACE__)}
   else
     result ->
       cleanup = clear_bindings(conn, sql, stmt)
