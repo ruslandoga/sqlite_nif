@@ -24,6 +24,20 @@ defmodule SQLiteNIFTest do
       assert is_binary(message) and message != ""
     end
 
+    test "rejects malformed flag lists" do
+      for flags <- [:readwrite, [:readwrite | nil]] do
+        assert_raise ArgumentError, "expected a proper list of flags", fn ->
+          SQLiteNIF.open(":memory:", flags)
+        end
+      end
+    end
+
+    test "rejects unknown flags" do
+      assert_raise ArgumentError, "unknown flag: :unknown", fn ->
+        SQLiteNIF.open(":memory:", [:unknown])
+      end
+    end
+
     test "opens an in-memory database" do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       assert prepare_fetch_all(db, "pragma database_list") == [[0, "main", ""]]
@@ -257,8 +271,18 @@ defmodule SQLiteNIFTest do
     end
 
     test "prepares a statement", %{db: db} do
-      {:ok, stmt} = SQLiteNIF.prepare(db, "select 1 + 1, '🤷‍♂️'", [:persistent])
-      assert {:row, [2, "🤷‍♂️"]} = SQLiteNIF.unsafe_step(stmt)
+      for flags <- [[], [:persistent]] do
+        {:ok, stmt} = SQLiteNIF.prepare(db, "select 1 + 1, '🤷‍♂️'", flags)
+        assert {:row, [2, "🤷‍♂️"]} = SQLiteNIF.unsafe_step(stmt)
+      end
+    end
+
+    test "rejects malformed flag lists", %{db: db} do
+      for flags <- [:persistent, [:persistent | nil]] do
+        assert_raise ArgumentError, "expected a proper list of flags", fn ->
+          SQLiteNIF.prepare(db, "select 1", flags)
+        end
+      end
     end
 
     test "rejects SQL without a statement", %{db: db} do
@@ -298,7 +322,11 @@ defmodule SQLiteNIFTest do
                SQLiteNIF.prepare(db, "sel 1; select 2")
 
       assert message =~ "syntax error"
-      assert_raise ArgumentError, fn -> SQLiteNIF.prepare(db, "select 1", [:unknown]) end
+
+      assert_raise ArgumentError, "unknown flag: :unknown", fn ->
+        SQLiteNIF.prepare(db, "select 1", [:unknown])
+      end
+
       assert :ok = SQLiteNIF.close(db)
     end
   end

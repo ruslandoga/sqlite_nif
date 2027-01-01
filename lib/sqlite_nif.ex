@@ -59,6 +59,7 @@ defmodule SQLiteNIF do
   end
 
   defp bor_open_flags([] = _done, result), do: result
+  defp bor_open_flags(_, _), do: raise(ArgumentError, "expected a proper list of flags")
 
   @doc """
   Opens a database using [sqlite3_open_v2()](https://www.sqlite.org/c3ref/open.html)
@@ -136,6 +137,7 @@ defmodule SQLiteNIF do
   end
 
   defp bor_prepare_flags([] = _done, result), do: result
+  defp bor_prepare_flags(_, _), do: raise(ArgumentError, "expected a proper list of flags")
 
   @doc """
   Prepares a statement using [sqlite3_prepare_v3()](https://www.sqlite.org/c3ref/prepare.html).
