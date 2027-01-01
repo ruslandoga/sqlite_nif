@@ -32,7 +32,9 @@ defmodule SQLitePool do
         path
       end
 
-    pool_opts = [worker: {__MODULE__, path}, pool_size: size] ++ Keyword.take(opts, [:name])
+    pool_opts =
+      [worker: {__MODULE__, path}, pool_size: size, lazy: true] ++ Keyword.take(opts, [:name])
+
     NimblePool.start_link(pool_opts)
   end
 
@@ -69,28 +71,12 @@ defmodule SQLitePool do
 
   @impl NimblePool
   def init_worker(path) do
-    pool = self()
-    stmts = :ets.new(__MODULE__, [:public])
-
-    init = fn ->
-      db = connect(path, Process.monitor(pool), 1_000)
-      %{db: db, stmts: stmts}
-    end
-
-    {:async, init, path}
-  end
-
-  defp connect(path, monitor, delay) do
     case SQLiteNIF.open(path, [:readonly]) do
       {:ok, db} ->
-        db
+        {:ok, %{db: db, stmts: :ets.new(__MODULE__, [:public])}, path}
 
-      {:error, _} ->
-        receive do
-          {:DOWN, ^monitor, :process, _, _} -> exit(:normal)
-        after
-          delay -> connect(path, monitor, min(delay * 2, 30_000))
-        end
+      {:error, _} = error ->
+        {:ok, error, path}
     end
   end
 
@@ -109,6 +95,10 @@ defmodule SQLitePool do
   end
 
   @impl NimblePool
+  def terminate_worker(_reason, {:error, _}, state) do
+    {:ok, state}
+  end
+
   def terminate_worker(reason, %{stmts: stmts} = conn, state) do
     if reason in [:shutdown, :normal, :discard] do
       :ok = close_reader(conn)
@@ -148,6 +138,10 @@ defmodule SQLitePool do
 
     :ets.delete(stmts)
     result
+  end
+
+  defp run_read({:error, _} = error, _sql, _params) do
+    {error, :discard}
   end
 
   defp run_read(%{db: db} = conn, sql, params) do

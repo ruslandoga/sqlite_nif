@@ -23,11 +23,11 @@ defmodule SQLitePoolTest do
              SQLitePool.read(__MODULE__, sql, %{":id" => 3})
   end
 
-  test "readers retry a missing database and serve waiting reads when it appears", %{path: path} do
+  test "a missing database returns an open error and leaves the pool usable", %{path: path} do
     missing = path <> ".missing"
 
     pool = start_supervised!({SQLitePool, database: missing, pool_size: 1})
-    assert {:timeout, _} = catch_exit(SQLitePool.read(pool, "SELECT 1", %{}, 100))
+    assert {:error, %SQLiteNIF.Error{code: 14}} = SQLitePool.read(pool, "SELECT 1")
     refute File.exists?(missing)
 
     File.cp!(path, missing)
