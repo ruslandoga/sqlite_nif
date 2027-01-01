@@ -133,11 +133,11 @@ defmodule SQLitePool do
   end
 
   @impl NimblePool
-  def terminate_worker(reason, conn, state) do
+  def terminate_worker(reason, %{stmts: stmts} = conn, state) do
     if reason in [:shutdown, :normal, :discard] do
       :ok = close_reader(conn)
     else
-      :ets.delete(conn.stmts)
+      :ets.delete(stmts)
     end
 
     {:ok, state}
@@ -174,35 +174,35 @@ defmodule SQLitePool do
     result
   end
 
-  defp run_read(conn, sql, params) do
+  defp run_read(%{db: db} = conn, sql, params) do
     result =
       with {:ok, stmt, names} <- prepare(conn, sql) do
         execute(conn, sql, stmt, names, params)
       end
 
-    if SQLiteNIF.get_autocommit(conn.db) == 1 do
+    if SQLiteNIF.get_autocommit(db) == 1 do
       {result, :ok}
     else
-      case SQLiteNIF.exec(conn.db, "ROLLBACK") do
+      case SQLiteNIF.exec(db, "ROLLBACK") do
         :ok -> raise ArgumentError, "a pooled read cannot leave a transaction open"
         {:error, _} = error -> {error, :discard}
       end
     end
   end
 
-  defp prepare(conn, sql) do
-    case :ets.lookup(conn.stmts, sql) do
+  defp prepare(%{db: db, stmts: stmts}, sql) do
+    case :ets.lookup(stmts, sql) do
       [{_, stmt, names}] ->
         {:ok, stmt, names}
 
       [] ->
-        with {:ok, stmt} <- SQLiteNIF.prepare(conn.db, sql) do
+        with {:ok, stmt} <- SQLiteNIF.prepare(db, sql) do
           names =
             for i <- 1..SQLiteNIF.bind_parameter_count(stmt)//1 do
               parameter_name(stmt, i)
             end
 
-          :ets.insert(conn.stmts, {:binary.copy(sql), stmt, names})
+          :ets.insert(stmts, {:binary.copy(sql), stmt, names})
           {:ok, stmt, names}
         end
     end
@@ -239,13 +239,13 @@ defmodule SQLitePool do
       end
   end
 
-  defp clear_bindings(conn, sql, stmt) do
+  defp clear_bindings(%{stmts: stmts}, sql, stmt) do
     case SQLiteNIF.clear_bindings(stmt) do
       :ok ->
         :ok
 
       {:error, _} = error ->
-        :ets.delete(conn.stmts, sql)
+        :ets.delete(stmts, sql)
         SQLiteNIF.finalize(stmt)
         error
     end
