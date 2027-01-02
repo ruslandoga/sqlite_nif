@@ -22,7 +22,10 @@ defmodule SQLiteNIF.ExecEachValidationTest do
     assert rows(db) == [[42, 42]]
 
     :ok = SQLiteNIF.finalize(stmt)
-    assert_raise ArgumentError, fn -> SQLiteNIF.exec_each(stmt, [:integer], []) end
+
+    assert_raise SQLiteNIF.StatementFinalizedError, fn ->
+      SQLiteNIF.exec_each(stmt, [:integer], [])
+    end
   end
 
   test "counts unused parameter indexes and accepts both signed 64-bit limits", %{db: db} do

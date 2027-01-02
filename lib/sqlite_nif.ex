@@ -802,8 +802,10 @@ defmodule SQLiteNIF do
 
   @doc false
   def load_nif do
+    errors = {%SQLiteNIF.ConnectionClosedError{}, %SQLiteNIF.StatementFinalizedError{}}
+
     :code.priv_dir(:sqlite_nif)
     |> :filename.join(~c"sqlite_nif")
-    |> :erlang.load_nif(0)
+    |> :erlang.load_nif(errors)
   end
 end

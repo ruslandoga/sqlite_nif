@@ -146,11 +146,26 @@ defmodule SQLiteNIFTest do
     end
   end
 
+  test "using the wrong type of handle raises ArgumentError" do
+    {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
+    {:ok, stmt} = SQLiteNIF.prepare(db, "select 1")
+    :ok = SQLiteNIF.finalize(stmt)
+    :ok = SQLiteNIF.close(db)
+
+    assert_raise ArgumentError, fn -> SQLiteNIF.changes(stmt) end
+    assert_raise ArgumentError, fn -> SQLiteNIF.column_count(db) end
+  end
+
   describe "close/1" do
     test "a closed connection can be closed again but cannot execute SQL" do
       {:ok, db} = SQLiteNIF.open(":memory:", [:readonly])
       assert :ok = SQLiteNIF.close(db)
-      assert_raise ArgumentError, fn -> SQLiteNIF.exec(db, "select 1") end
+
+      assert_raise SQLiteNIF.ConnectionClosedError, "connection is closed", fn ->
+        SQLiteNIF.exec(db, "select 1")
+      end
+
+      assert_raise SQLiteNIF.ConnectionClosedError, fn -> SQLiteNIF.changes(db) end
       assert :ok = SQLiteNIF.close(db)
     end
 
@@ -359,7 +374,12 @@ defmodule SQLiteNIFTest do
     test "a finalized statement can be finalized again but cannot be stepped", %{db: db} do
       {:ok, stmt} = SQLiteNIF.prepare(db, "select 1 + 1")
       assert :ok = SQLiteNIF.finalize(stmt)
-      assert_raise ArgumentError, fn -> SQLiteNIF.step(stmt) end
+
+      assert_raise SQLiteNIF.StatementFinalizedError, "statement is finalized", fn ->
+        SQLiteNIF.step(stmt)
+      end
+
+      assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.column_count(stmt) end
       assert :ok = SQLiteNIF.finalize(stmt)
     end
   end
@@ -406,7 +426,7 @@ defmodule SQLiteNIFTest do
       assert {:error, %SQLiteNIF.Error{code: 19, message: "FOREIGN KEY constraint failed"}} =
                SQLiteNIF.finalize(stmt)
 
-      assert_raise ArgumentError, fn -> SQLiteNIF.step(stmt) end
+      assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.step(stmt) end
       assert :ok = SQLiteNIF.finalize(stmt)
       assert prepare_fetch_all(db, "select pid from child") == []
       assert :ok = SQLiteNIF.close(db)
