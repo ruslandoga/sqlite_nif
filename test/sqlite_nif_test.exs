@@ -165,6 +165,7 @@ defmodule SQLiteNIFTest do
         SQLiteNIF.exec(db, "select 1")
       end
 
+      assert_raise SQLiteNIF.ConnectionClosedError, fn -> SQLiteNIF.prepare(db, "select 1") end
       assert_raise SQLiteNIF.ConnectionClosedError, fn -> SQLiteNIF.changes(db) end
       assert :ok = SQLiteNIF.close(db)
     end
@@ -379,6 +380,9 @@ defmodule SQLiteNIFTest do
         SQLiteNIF.step(stmt)
       end
 
+      assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.reset(stmt) end
+      assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.fetch_all(stmt) end
+      assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.clear_bindings(stmt) end
       assert_raise SQLiteNIF.StatementFinalizedError, fn -> SQLiteNIF.column_count(stmt) end
       assert :ok = SQLiteNIF.finalize(stmt)
     end

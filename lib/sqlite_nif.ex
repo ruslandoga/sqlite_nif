@@ -16,7 +16,7 @@ defmodule SQLiteNIF do
 
   @type error :: {:error, Error.t()}
 
-  alias SQLiteNIF.OutOfMemoryError
+  alias SQLiteNIF.{ConnectionClosedError, OutOfMemoryError, StatementFinalizedError}
 
   open_flags = [
     readonly: 0x00000001,
@@ -163,6 +163,9 @@ defmodule SQLiteNIF do
       stmt when is_reference(stmt) ->
         {:ok, stmt}
 
+      :connection_closed ->
+        raise ConnectionClosedError
+
       {:trailing_sql, offset} ->
         raise ArgumentError,
               "unexpected input at byte offset #{offset} after the first SQL statement. " <>
@@ -188,7 +191,9 @@ defmodule SQLiteNIF do
 
   """
   @spec bind_parameter_count(stmt) :: integer
-  def bind_parameter_count(_stmt), do: :erlang.nif_error(:undef)
+  def bind_parameter_count(stmt), do: nif_result(bind_parameter_count_nif(stmt))
+
+  defp bind_parameter_count_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the index of a named parameter in a prepared statement.
@@ -201,7 +206,7 @@ defmodule SQLiteNIF do
   """
   @spec bind_parameter_index(stmt, String.t()) :: integer
   def bind_parameter_index(stmt, name) do
-    bind_parameter_index_nif(stmt, c_str(name))
+    nif_result(bind_parameter_index_nif(stmt, c_str(name)))
   end
 
   defp bind_parameter_index_nif(_stmt, _name), do: :erlang.nif_error(:undef)
@@ -221,7 +226,9 @@ defmodule SQLiteNIF do
 
   """
   @spec bind_parameter_name(stmt, integer) :: String.t() | nil
-  def bind_parameter_name(_stmt, _idx), do: :erlang.nif_error(:undef)
+  def bind_parameter_name(stmt, idx), do: nif_result(bind_parameter_name_nif(stmt, idx))
+
+  defp bind_parameter_name_nif(_stmt, _idx), do: :erlang.nif_error(:undef)
 
   @dirty_bind_bytes 1024 * 1024
 
@@ -366,6 +373,7 @@ defmodule SQLiteNIF do
   defp finalize_nif(_stmt), do: :erlang.nif_error(:undef)
 
   defp cleanup_result(:ok), do: :ok
+  defp cleanup_result(:statement_finalized), do: raise(StatementFinalizedError)
   defp cleanup_result({:error, rc, message}), do: error(rc, message)
 
   @doc """
@@ -418,6 +426,7 @@ defmodule SQLiteNIF do
   defp step_nif(_stmt, _count), do: :erlang.nif_error(:undef)
 
   defp step_result(:done), do: :done
+  defp step_result(:statement_finalized), do: raise(StatementFinalizedError)
   defp step_result(row) when is_list(row), do: {:row, row}
   defp step_result({tag, rows}), do: {tag, :lists.reverse(rows)}
   defp step_result({:error, rc, message}), do: error(rc, message)
@@ -442,7 +451,9 @@ defmodule SQLiteNIF do
 
   """
   @spec interrupt(db) :: :ok
-  def interrupt(_db), do: :erlang.nif_error(:undef)
+  def interrupt(db), do: nif_result(interrupt_nif(db))
+
+  defp interrupt_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns all rows from a prepared statement.
@@ -457,6 +468,7 @@ defmodule SQLiteNIF do
   def fetch_all(stmt) do
     case dirty_io_fetch_all_nif(stmt) do
       rows when is_list(rows) -> {:ok, :lists.reverse(rows)}
+      :statement_finalized -> raise StatementFinalizedError
       {:error, rc, message} -> error(rc, message)
     end
   end
@@ -493,6 +505,9 @@ defmodule SQLiteNIF do
     case dirty_io_exec_each_nif(stmt, codes, rows) do
       :done ->
         :done
+
+      :statement_finalized ->
+        raise StatementFinalizedError
 
       :autocommit ->
         raise ArgumentError,
@@ -581,7 +596,9 @@ defmodule SQLiteNIF do
 
   """
   @spec changes(db) :: integer
-  def changes(_db), do: :erlang.nif_error(:undef)
+  def changes(db), do: nif_result(changes_nif(db))
+
+  defp changes_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the total number of rows changed since the database connection was open.
@@ -595,7 +612,9 @@ defmodule SQLiteNIF do
 
   """
   @spec total_changes(db) :: integer
-  def total_changes(_db), do: :erlang.nif_error(:undef)
+  def total_changes(db), do: nif_result(total_changes_nif(db))
+
+  defp total_changes_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc """
   Resets all bindings on a prepared statement.
@@ -642,7 +661,9 @@ defmodule SQLiteNIF do
 
   """
   @spec sql(stmt) :: String.t()
-  def sql(_stmt), do: :erlang.nif_error(:undef)
+  def sql(stmt), do: nif_result(sql_nif(stmt))
+
+  defp sql_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the SQL text used to create a prepared statement with bound parameters expanded.
@@ -655,7 +676,9 @@ defmodule SQLiteNIF do
 
   """
   @spec expanded_sql(stmt) :: String.t()
-  def expanded_sql(_stmt), do: :erlang.nif_error(:undef)
+  def expanded_sql(stmt), do: nif_result(expanded_sql_nif(stmt))
+
+  defp expanded_sql_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Tests for auto-commit mode.
@@ -671,7 +694,9 @@ defmodule SQLiteNIF do
 
   """
   @spec get_autocommit(db) :: integer
-  def get_autocommit(_db), do: :erlang.nif_error(:undef)
+  def get_autocommit(db), do: nif_result(get_autocommit_nif(db))
+
+  defp get_autocommit_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the rowid of the most recent successful INSERT.
@@ -684,7 +709,9 @@ defmodule SQLiteNIF do
 
   """
   @spec last_insert_rowid(db) :: integer
-  def last_insert_rowid(_db), do: :erlang.nif_error(:undef)
+  def last_insert_rowid(db), do: nif_result(last_insert_rowid_nif(db))
+
+  defp last_insert_rowid_nif(_db), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the number of bytes of memory currently outstanding (malloced but not freed).
@@ -711,7 +738,9 @@ defmodule SQLiteNIF do
 
   """
   @spec column_count(stmt) :: integer
-  def column_count(_stmt), do: :erlang.nif_error(:undef)
+  def column_count(stmt), do: nif_result(column_count_nif(stmt))
+
+  defp column_count_nif(_stmt), do: :erlang.nif_error(:undef)
 
   @doc """
   Returns the name of the result column at the zero-based index `idx`.
@@ -726,12 +755,7 @@ defmodule SQLiteNIF do
 
   """
   @spec column_name(stmt, integer) :: String.t()
-  def column_name(stmt, idx) do
-    case column_name_nif(stmt, idx) do
-      :enomem -> raise OutOfMemoryError
-      name -> name
-    end
-  end
+  def column_name(stmt, idx), do: nif_result(column_name_nif(stmt, idx))
 
   defp column_name_nif(_stmt, _idx), do: :erlang.nif_error(:undef)
 
@@ -748,12 +772,7 @@ defmodule SQLiteNIF do
 
   """
   @spec column_names(stmt) :: [String.t()]
-  def column_names(stmt) do
-    case column_names_nif(stmt) do
-      :enomem -> raise OutOfMemoryError
-      names -> names
-    end
-  end
+  def column_names(stmt), do: nif_result(column_names_nif(stmt))
 
   defp column_names_nif(_stmt), do: :erlang.nif_error(:undef)
 
@@ -776,7 +795,14 @@ defmodule SQLiteNIF do
 
   defp exec_nif(_db, _sql), do: :erlang.nif_error(:undef)
 
+  defp nif_result(:connection_closed), do: raise(ConnectionClosedError)
+  defp nif_result(:statement_finalized), do: raise(StatementFinalizedError)
+  defp nif_result(:enomem), do: raise(OutOfMemoryError)
+  defp nif_result(value), do: value
+
   defp status(0, _handle), do: :ok
+  defp status(:connection_closed, _handle), do: raise(ConnectionClosedError)
+  defp status(:statement_finalized, _handle), do: raise(StatementFinalizedError)
   defp status(rc, handle), do: error(rc, errmsg(handle))
 
   defp error(rc, message \\ nil) do
@@ -787,7 +813,9 @@ defmodule SQLiteNIF do
   defp errstr(_rc), do: :erlang.nif_error(:undef)
 
   @spec errmsg(db | stmt) :: String.t() | nil
-  defp errmsg(_db_or_stmt), do: :erlang.nif_error(:undef)
+  defp errmsg(db_or_stmt), do: nif_result(errmsg_nif(db_or_stmt))
+
+  defp errmsg_nif(_db_or_stmt), do: :erlang.nif_error(:undef)
 
   @compile inline: [c_str: 1]
   defp c_str(b) when is_binary(b) and byte_size(b) < 64, do: <<b::binary-size(byte_size(b)), 0>>
@@ -802,10 +830,8 @@ defmodule SQLiteNIF do
 
   @doc false
   def load_nif do
-    errors = {%SQLiteNIF.ConnectionClosedError{}, %SQLiteNIF.StatementFinalizedError{}}
-
     :code.priv_dir(:sqlite_nif)
     |> :filename.join(~c"sqlite_nif")
-    |> :erlang.load_nif(errors)
+    |> :erlang.load_nif(0)
   end
 end

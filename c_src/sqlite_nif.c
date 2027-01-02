@@ -9,15 +9,14 @@ static ERL_NIF_TERM am_error;
 static ERL_NIF_TERM am_nil;
 static ERL_NIF_TERM am_true;
 static ERL_NIF_TERM am_false;
+static ERL_NIF_TERM am_connection_closed;
+static ERL_NIF_TERM am_statement_finalized;
 static ERL_NIF_TERM am_enomem;
 static ERL_NIF_TERM am_badarg;
 static ERL_NIF_TERM am_trailing_sql;
 static ERL_NIF_TERM am_autocommit;
 static ERL_NIF_TERM am_done;
 static ERL_NIF_TERM am_rows;
-
-static ERL_NIF_TERM connection_closed_error;
-static ERL_NIF_TERM statement_finalized_error;
 
 static ErlNifResourceType *db_t;
 static ErlNifResourceType *stmt_t;
@@ -89,16 +88,13 @@ stmt_type_destructor(ErlNifEnv *env, void *arg)
 static int
 on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
 {
-    int arity;
-    const ERL_NIF_TERM *errors;
-    if (!enif_get_tuple(env, info, &arity, &errors) || arity != 2)
-        return -1;
-
     am_ok = enif_make_atom(env, "ok");
     am_error = enif_make_atom(env, "error");
     am_nil = enif_make_atom(env, "nil");
     am_true = enif_make_atom(env, "true");
     am_false = enif_make_atom(env, "false");
+    am_connection_closed = enif_make_atom(env, "connection_closed");
+    am_statement_finalized = enif_make_atom(env, "statement_finalized");
     am_enomem = enif_make_atom(env, "enomem");
     am_badarg = enif_make_atom(env, "badarg");
     am_trailing_sql = enif_make_atom(env, "trailing_sql");
@@ -114,16 +110,7 @@ on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM info)
     if (!stmt_t)
         return -1;
 
-    *priv = enif_alloc_env();
-    connection_closed_error = enif_make_copy(*priv, errors[0]);
-    statement_finalized_error = enif_make_copy(*priv, errors[1]);
     return 0;
-}
-
-static void
-on_unload(ErlNifEnv *env, void *priv)
-{
-    enif_free_env(priv);
 }
 
 static ERL_NIF_TERM
@@ -139,7 +126,7 @@ get_live_db(ErlNifEnv *env, ERL_NIF_TERM term, sqlite_nif **db)
     if (!enif_get_resource(env, term, db_t, (void **)db))
         return make_badarg(env, term);
     if (!(*db)->sqlite)
-        return enif_raise_exception(env, enif_make_copy(env, connection_closed_error));
+        return am_connection_closed;
     return am_ok;
 }
 
@@ -149,7 +136,7 @@ get_live_stmt(ErlNifEnv *env, ERL_NIF_TERM term, sqlite_nif_stmt **stmt)
     if (!enif_get_resource(env, term, stmt_t, (void **)stmt))
         return make_badarg(env, term);
     if (!(*stmt)->sqlite)
-        return enif_raise_exception(env, enif_make_copy(env, statement_finalized_error));
+        return am_statement_finalized;
     return am_ok;
 }
 
@@ -909,7 +896,7 @@ sqlite_nif_errmsg(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     if (enif_get_resource(env, argv[0], db_t, (void **)&db))
     {
         if (!db->sqlite)
-            return enif_raise_exception(env, enif_make_copy(env, connection_closed_error));
+            return am_connection_closed;
         return make_errmsg(env, db->sqlite);
     }
 
@@ -927,9 +914,9 @@ static ErlNifFunc nif_funcs[] = {
     {"finalize_nif", 1, sqlite_nif_finalize, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"reset_nif", 1, sqlite_nif_reset, ERL_NIF_DIRTY_JOB_CPU_BOUND},
 
-    {"bind_parameter_count", 1, sqlite_nif_bind_parameter_count, 0},
+    {"bind_parameter_count_nif", 1, sqlite_nif_bind_parameter_count, 0},
     {"bind_parameter_index_nif", 2, sqlite_nif_bind_parameter_index, 0},
-    {"bind_parameter_name", 2, sqlite_nif_bind_parameter_name, 0},
+    {"bind_parameter_name_nif", 2, sqlite_nif_bind_parameter_name, 0},
     {"bind_text_nif", 3, sqlite_nif_bind_text, 0},
     {"dirty_cpu_bind_text_nif", 3, sqlite_nif_bind_text, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"bind_blob_nif", 3, sqlite_nif_bind_blob, 0},
@@ -945,29 +932,29 @@ static ErlNifFunc nif_funcs[] = {
     {"step_nif", 2, sqlite_nif_multi_step, 0},
     {"exec_nif", 2, sqlite_nif_exec, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"get_autocommit", 1, sqlite_nif_get_autocommit, 0},
+    {"get_autocommit_nif", 1, sqlite_nif_get_autocommit, 0},
 
-    {"interrupt", 1, sqlite_nif_interrupt, 0},
+    {"interrupt_nif", 1, sqlite_nif_interrupt, 0},
 
     {"dirty_io_fetch_all_nif", 1, sqlite_nif_fetch_all, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"dirty_io_exec_each_nif", 3, sqlite_nif_exec_each, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
-    {"column_count", 1, sqlite_nif_column_count, 0},
+    {"column_count_nif", 1, sqlite_nif_column_count, 0},
     {"column_name_nif", 2, sqlite_nif_column_name, 0},
     {"column_names_nif", 1, sqlite_nif_column_names, 0},
 
-    {"changes", 1, sqlite_nif_changes64, 0},
-    {"total_changes", 1, sqlite_nif_total_changes64, 0},
-    {"last_insert_rowid", 1, sqlite_nif_last_insert_rowid, 0},
+    {"changes_nif", 1, sqlite_nif_changes64, 0},
+    {"total_changes_nif", 1, sqlite_nif_total_changes64, 0},
+    {"last_insert_rowid_nif", 1, sqlite_nif_last_insert_rowid, 0},
 
     {"enable_load_extension_nif", 2, sqlite_nif_enable_load_extension, 0},
 
-    {"sql", 1, sqlite_nif_sql, 0},
-    {"expanded_sql", 1, sqlite_nif_expanded_sql, 0},
+    {"sql_nif", 1, sqlite_nif_sql, 0},
+    {"expanded_sql_nif", 1, sqlite_nif_expanded_sql, 0},
 
     {"memory_used", 0, sqlite_nif_memory_used, 0},
     {"errstr", 1, sqlite_nif_errstr, 0},
-    {"errmsg", 1, sqlite_nif_errmsg, 0},
+    {"errmsg_nif", 1, sqlite_nif_errmsg, 0},
 };
 
-ERL_NIF_INIT(Elixir.SQLiteNIF, nif_funcs, on_load, NULL, NULL, on_unload)
+ERL_NIF_INIT(Elixir.SQLiteNIF, nif_funcs, on_load, NULL, NULL, NULL)
