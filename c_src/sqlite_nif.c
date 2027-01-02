@@ -747,7 +747,7 @@ sqlite_nif_column_name(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
         if (idx < 0 || idx >= sqlite3_column_count(stmt->sqlite))
             return make_badarg(env, argv[1]);
 
-        return enif_raise_exception(env, am_enomem);
+        return am_enomem;
     }
 
     return make_binary(env, (unsigned char *)name, strlen(name));
@@ -770,7 +770,7 @@ sqlite_nif_column_names(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     {
         const char *name = sqlite3_column_name(stmt->sqlite, i);
         if (!name)
-            return enif_raise_exception(env, am_enomem);
+            return am_enomem;
 
         columns[i] = make_binary(env, (unsigned char *)name, strlen(name));
     }
@@ -896,8 +896,8 @@ static ErlNifFunc nif_funcs[] = {
     {"dirty_io_exec_each_nif", 3, sqlite_nif_exec_each, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
     {"column_count", 1, sqlite_nif_column_count, 0},
-    {"column_name", 2, sqlite_nif_column_name, 0},
-    {"column_names", 1, sqlite_nif_column_names, 0},
+    {"column_name_nif", 2, sqlite_nif_column_name, 0},
+    {"column_names_nif", 1, sqlite_nif_column_names, 0},
 
     {"changes", 1, sqlite_nif_changes64, 0},
     {"total_changes", 1, sqlite_nif_total_changes64, 0},
